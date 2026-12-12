@@ -606,6 +606,46 @@ Minimizing **only** the tube surface (ARAP on \(S\)) without controlling \(\gamm
 
 ---
 
+## Bulk \(\to E_{\mathrm{eff}}\): two-tier torus-knot Galerkin / MLS
+
+**Framing.** Goal = unknot. Discrete polyline \(x\) carries overlapping **1D Galerkin elements** whose shape functions are Bishop torus-knot arcs, plus a **volumetric MLS surface field** on shape only — connected FE support without merging disjoint braid paths.
+
+**Tier 1 (strict 1D arc window).** Fit \(\theta_i^*=(\mathrm{cen},a,R,r,\omega,\phi)\) on \(W_i=\{x_{i-N},\ldots,x_{i+N}\}\) alone.
+\[
+E_{\mathrm{curve}}=\tfrac12\sum_i\Big(\|\theta_{i+1}^*-\theta_i^*\|^2+\alpha\sum_k w_k\|\gamma_{\theta_i^*}(s_k)-x_{i+k}\|^2\Big).
+\]
+IFT \(\partial\theta^*/\partial x\) from Galerkin orthogonality. Pitch via \(\mathrm{asinh}\,\omega\) (sign flip OK; floor near 0).
+
+**Tier 2 (looser 3D MLS).** From each \(\theta_i^*\) take surface shape \(\psi_i^*=(a,r,R)\) and spine \(p_i^*\) — **never** blend \(x\) or \(\phi\). Axis-gated Wendland MLS \(\bar\psi_i\); \(E_{\mathrm{surf}}=\sum\|\psi_i^*-\bar\psi_i\|^2+W(\bar\psi_i)\). Co-axial braids share a parent; transverse crossings gate out.
+
+**Primary sympy.** [`scripts/sympy/torus_knot_galerkin_dg.py`](../scripts/sympy/torus_knot_galerkin_dg.py) (`--probes`, `--sheet`, `--stadium`, `--gn-stadium` → `build/torus_knot_dg_frames/`): clean/noisy trefoil; IFT≡linearized GN; co-axial axis align with path sep held; orthogonal gate; **stadium** (helix+caps) Bishop-tube overlay — jump↓ on pull, barrel \(|\omega|\) away from 0, \(r\) finite at ~3 turnover windows (`stadium_contact_sheet.png`).
+
+**Banded GN (2026-11-30).** Replace crude pull-onto-fit with diagonal LM on \(E_{\mathrm{curve}}+E_{\mathrm{surf}}\): \(\nabla\) = direct proj + IFT through \(\theta^*\) for jump/surf; MLS \(\bar\psi\) frozen per outer iter; center/RMS pin; accept on **refit** \(E\) (frozen-\(\theta\) merit rejects the IFT path). Stadium: \(E\) \(1.48\times10^2\to2.95\times10^1\) in 4 steps (`--gn-stadium` → `stadium_gn_sheet.png`); barrel \(|\omega|\) and \(r\) stay healthy.
+
+**Landing / dual epochs (2026-11-30).** Torus-knot charts **guess** parent params — not an unknot isotopy. Dual-epoch Galerkin path exists (`--dual-epochs`) but was mostly knot motion; manifold nudge is not real M minimization.
+
+**Curve-on-M / capsule joint Willmore (2026-11-30) — demoted ablation.** Single-scalar LM on capsule \(M\) + ambient \(L\cdot E_{\mathrm{bend}}\) (`--joint-lm`) lets the curve hijack \(\partial/\partial m\) through \(\Pi\) (stadium: \(E\downarrow\) while \(E_M\) rose, \(r\) collapsed). Kept as `--joint-lm` / `--csf-*` ablation only.
+
+**Theory (do not forget): knots are Bishop curves on a fair parent surface — not canals.**
+
+- A knot \(\gamma\) is a closed curve with a **Bishop frame**, immersed as a curve **on** some parent surface \(M\) (unknot \(\subset\) sphere; 3₁ torus knot \(\subset\) torus; harder knots on higher-genus / other minimal or Willmore surfaces).
+- A **3₁ torus knot is not a canal surface.** It is a Bishop curve on a torus. The torus is \(M\); the knot is \(\gamma\subset M\). Canal = tube around \(\gamma\) is a different object (rope thickness / reach), not the parent.
+- Not every knot lives on a torus. Do not force torus-knot charts or canal envelopes as the universal \(M\).
+- Local Galerkin elements approximate **patches of \(M\)** (and the Bishop curve on them). Global fairing is **surface tension / Willmore / minimal-surface energy on the assembled \(M\)**, with a shape/topology constraint so \(M\) does not dump every class to a sphere (constrained Willmore / conformal class / genus). Self-avoidance of \(\gamma\) is embedding of the curve on \(M\) while \(M\) fairs — not tube–tube repulsion of a canal of \(\gamma\).
+
+**Primary sympy (2026-12-01): Bishop / normal-plane solid angle.** [`scripts/sympy/bishop_solid_angle.py`](../scripts/sympy/bishop_solid_angle.py)
+
+\[
+E_\perp=\sum_{i\neq j}\frac{\lVert(\Delta x)_{T_i^\perp}\rVert^2}{\lVert\Delta x\rVert^p+\varepsilon}
+\qquad\text{(Bishop \(T\); soft \(L\approx L_0\))}
+\]
+
+Companion \(E_{e_1}\) uses a single parallel-transported Bishop normal. Fills Wr₂’s anti-parallel blind spot; no Frenet inflection blow-up; \(E_\perp\) still sees binormal approaches. `--probes` / `--early` → `build/bishop_solid_angle_frames/`.
+
+**Demoted / abandoned this round.** Explicit-\(M\) ellipsoid / ellipse scaffolds ([`ellipse_chord_energy.py`](../scripts/sympy/ellipse_chord_energy.py), [`ellipsoid_bishop_tension.py`](../scripts/sympy/ellipsoid_bishop_tension.py), network / Galerkin variants); Frenet-\(\Omega\) ablation; capsule joint LM; “Dupin canal of \(\gamma\)”.
+
+---
+
 ## Descent protocol (like braid TP freeze)
 
 1. Hierarchical LS → \(\theta_\ell^\star\), reconstruct \(y = P(x)\).

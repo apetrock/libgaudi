@@ -43,9 +43,9 @@ public:
   smooth(const std::vector<index_t> &ids, const real &w,
          std::vector<sim_block::ptr> blocks)
       : block_constraint(ids, w, blocks) {}
-  virtual std::string name() { return typeid(*this).name(); }
+  virtual std::string name() override { return typeid(*this).name(); }
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
     index_t i0 = this->_ids[0];
     index_t ip = this->_ids[1];
     index_t in = this->_ids[2];
@@ -60,7 +60,7 @@ public:
     dqp = va::reject(N, dqp);
     p.block(_id0, 0, 3, 1) = _w * (dqm + dqp);
   }
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     index_t i0 = _blocks[0]->get_offset_idx(this->_ids[0]);
     index_t ip = _blocks[0]->get_offset_idx(this->_ids[1]);
@@ -93,13 +93,13 @@ public:
       : block_constraint(ids, w, blocks) {
     assert(ids.size() >= kStencil);
   }
-  virtual std::string name() { return typeid(*this).name(); }
+  virtual std::string name() override { return typeid(*this).name(); }
 
-  virtual void project(const vecX & /*q*/, vecX &p) {
+  virtual void project(const vecX & /*q*/, vecX &p) override {
     p.block(_id0, 0, 3, 1).setZero();
   }
 
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     // δ³ ~ -x_{-2} + 2 x_{-1} - 2 x_{+1} + x_{+2}  (center coeff 0)
     static const real kCoeff[kStencil] = {-1.0, 2.0, 0.0, -2.0, 1.0};
@@ -131,7 +131,7 @@ public:
       : block_constraint(ids, w, blocks) {
     assert(ids.size() >= kStencil);
   }
-  virtual std::string name() { return typeid(*this).name(); }
+  virtual std::string name() override { return typeid(*this).name(); }
 
   static quat hemisphere_align(const quat &ref, quat q) {
     if (ref.coeffs().dot(q.coeffs()) < 0.0)
@@ -192,7 +192,7 @@ public:
     return slerp_bezier(A, B, C, D, real(0.5));
   }
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
     quat Q[kStencil];
     for (int i = 0; i < kStencil; ++i)
       Q[i] = _blocks[0]->get_quat(this->_ids[i], q).normalized();
@@ -207,7 +207,7 @@ public:
     p.block(_id0, 0, 4, 1) = _w * vec4(target.coeffs().data());
   }
 
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     const index_t i = _blocks[0]->get_offset_idx(this->_ids[2]);
     for (int ax = 0; ax < 4; ++ax)
@@ -231,9 +231,9 @@ public:
                std::vector<sim_block::ptr> blocks)
       : block_constraint(ids, w, blocks), _l0(l0) {}
 
-  virtual std::string name() { return "edge_stretch"; }
+  virtual std::string name() override { return "edge_stretch"; }
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
     const index_t i = this->_ids[0];
     const index_t j = this->_ids[1];
     const vec3 q0 = _blocks[0]->get_vec3(i, q);
@@ -245,7 +245,7 @@ public:
     p.block(_id0, 0, 3, 1) = _w * dq;
   }
 
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     const index_t i = _blocks[0]->get_offset_idx(this->_ids[0]);
     const index_t j = _blocks[0]->get_offset_idx(this->_ids[1]);
@@ -284,9 +284,9 @@ public:
                 std::vector<sim_block::ptr> blocks)
       : block_constraint(ids, w1, blocks), _l0(l0), _w1(w1), _w2(w2) {}
 
-  virtual std::string name() { return typeid(*this).name(); }
+  virtual std::string name() override { return typeid(*this).name(); }
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
     index_t i = this->_ids[0];
     index_t j = this->_ids[1];
     index_t k = this->_ids[2];
@@ -324,7 +324,7 @@ public:
     p.block(_id0 + 3, 0, 4, 1) = _w2 * vec4(u.coeffs().data());  // Use _w2 for rotation component
   }
 
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     index_t i = _blocks[0]->get_offset_idx(this->_ids[0]);
     index_t j = _blocks[0]->get_offset_idx(this->_ids[1]);
@@ -382,7 +382,7 @@ public:
       : block_constraint(ids, w, blocks) {
     assert(ids.size() >= kStencil);
   }
-  virtual std::string name() { return typeid(*this).name(); }
+  virtual std::string name() override { return typeid(*this).name(); }
 
   /// Sequential short-arc gauge, then interiors at 1/3 and 2/3 of slerp(a0,a3).
   /// Targets are flipped back onto the stored sheet of each interior.
@@ -397,7 +397,7 @@ public:
     t2 = squad_smooth::hemisphere_align(Q[2], va::slerp(a0, a3, t_b)).normalized();
   }
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
     quat Q[kStencil];
     for (int i = 0; i < kStencil; ++i)
       Q[i] = _blocks[0]->get_quat(this->_ids[i], q).normalized();
@@ -408,7 +408,7 @@ public:
     p.block(_id0 + 4, 0, 4, 1) = _w * vec4(t2.coeffs().data());
   }
 
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     const index_t i1 = _blocks[0]->get_offset_idx(this->_ids[1]);
     const index_t i2 = _blocks[0]->get_offset_idx(this->_ids[2]);
@@ -480,9 +480,9 @@ public:
     _rest_initialized = true;
   }
 
-  virtual std::string name() { return typeid(*this).name(); }
+  virtual std::string name() override { return typeid(*this).name(); }
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
     index_t ii = this->_ids[0];
     index_t jj = this->_ids[1];
     quat ui = _blocks[0]->get_quat(ii, q);
@@ -501,7 +501,7 @@ public:
     p.block(_id0 + 4, 0, 4, 1) = _w * vec4(uj.coeffs().data());
   }
 
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     index_t i = _blocks[0]->get_offset_idx(this->_ids[0]);
     index_t j = _blocks[0]->get_offset_idx(this->_ids[1]);
@@ -551,9 +551,9 @@ public:
     _rest_initialized = true;
   }
 
-  virtual std::string name() { return typeid(*this).name(); }
+  virtual std::string name() override { return typeid(*this).name(); }
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
     index_t ii = this->_ids[0];
     index_t jj = this->_ids[1];
     quat ui = _blocks[0]->get_quat(ii, q);
@@ -572,7 +572,7 @@ public:
     p.block(_id0 + 4, 0, 4, 1) = _w * vec4(uj.coeffs().data());
   }
 
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     index_t i = _blocks[0]->get_offset_idx(this->_ids[0]);
     index_t j = _blocks[0]->get_offset_idx(this->_ids[1]);
@@ -599,9 +599,9 @@ public:
   angle(const std::vector<index_t> &ids, vec3 z, real phi, const real &w,
         std::vector<sim_block::ptr> blocks)
       : block_constraint(ids, w, blocks), _z(z), _phi(phi) {}
-  virtual std::string name() { return typeid(*this).name(); }
+  virtual std::string name() override { return typeid(*this).name(); }
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
 
     index_t ii = this->_ids[0];
     index_t jj = this->_ids[1];
@@ -648,7 +648,7 @@ public:
     p.block(_id0 + 4, 0, 4, 1) = _w * vec4(uj.coeffs().data());
   }
 
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     index_t i = _blocks[0]->get_offset_idx(this->_ids[0]);
     index_t j = _blocks[0]->get_offset_idx(this->_ids[1]);

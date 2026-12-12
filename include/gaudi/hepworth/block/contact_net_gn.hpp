@@ -227,6 +227,39 @@ private:
     return ni.dot(d) / len - real(0.5) * k * len;
   }
 
+  /// Directional derivative of `free_tangency`.
+  static real free_tangency_dir(const vec3 &xi, const vec3 &xj, const vec3 &ni, const vec3 &nj, const vec3 &dxi,
+                                const vec3 &dxj, const vec3 &dni, const vec3 &dnj) {
+    const vec3 d = xj - xi;
+    const real len = d.norm();
+    const vec3 nsum = ni + nj;
+    const real nn = nsum.norm();
+    if (!(len > real(0)) || !(nn > real(0)))
+      return real(0);
+    const vec3 uh = d / len;
+    const vec3 nb = nsum / nn;
+    const vec3 dt = d - nb * d.dot(nb);
+    const real L = dt.norm();
+    if (!(L > real(0)))
+      return real(0);
+    const vec3 t = dt / L;
+    const vec3 dd = dxj - dxi;
+    const real dlen = uh.dot(dd);
+    const vec3 duh = (dd - uh * dlen) / len;
+    const vec3 dnsum = dni + dnj;
+    const vec3 dnb = (dnsum - nb * nb.dot(dnsum)) / nn;
+    const real sproj = d.dot(nb);
+    const real dsproj = dd.dot(nb) + d.dot(dnb);
+    const vec3 ddt = dd - dsproj * nb - sproj * dnb;
+    const real dL = t.dot(ddt);
+    const vec3 dtt = (ddt - t * dL) / L;
+    const vec3 dn = nj - ni;
+    const vec3 ddn = dnj - dni;
+    const real k = -dn.dot(t) / L;
+    const real dk = -(ddn.dot(t) + dn.dot(dtt)) / L - k * dL / L;
+    return dni.dot(uh) + ni.dot(duh) - real(0.5) * (dk * len + k * dlen);
+  }
+
   /// The weighted residual `r` (rows from 0) and, optionally, its Jacobian
   /// triplets with rows offset by `id0` and the solver's global columns.
   void linearize(const vecX &q, vecX &r, std::vector<trip> *jt, index_t id0) const {
@@ -309,27 +342,22 @@ private:
       r[row] = s * (free_tangency(x[ii], x[jj], N[ii], N[jj]) - _c_free[sp]);
       if (!jt || s == real(0))
         continue;
-      // Positions: central differences; frames: through `dn/dY`.
       for (int side = 0; side < 2; ++side) {
-        const size_t v = side == 0 ? ii : jj;
-        vec3 gn;
+        const int v = side == 0 ? i : j;
+        vec3 gx = vec3::Zero(), gn = vec3::Zero();
         for (int c = 0; c < 3; ++c) {
-          const real h = real(1e-7) * std::max(real(1), std::abs(x[v][c]));
-          std::vector<vec3> xp{x[ii], x[jj]}, xm{x[ii], x[jj]};
-          xp[side][c] += h;
-          xm[side][c] -= h;
-          jt->emplace_back(id0 + row, xc(static_cast<int>(v)) + c,
-                           s * (free_tangency(xp[0], xp[1], N[ii], N[jj]) - free_tangency(xm[0], xm[1], N[ii], N[jj])) /
-                               (real(2) * h));
-          const real hn = real(1e-7);
-          vec3 np = N[v], nm = N[v];
-          np[c] += hn;
-          nm[c] -= hn;
-          gn[c] = side == 0 ? (free_tangency(x[ii], x[jj], np, N[jj]) - free_tangency(x[ii], x[jj], nm, N[jj]))
-                            : (free_tangency(x[ii], x[jj], N[ii], np) - free_tangency(x[ii], x[jj], N[ii], nm));
-          gn[c] /= real(2) * hn;
+          vec3 e = vec3::Zero();
+          e[c] = 1;
+          const vec3 dxi = side == 0 ? e : vec3::Zero();
+          const vec3 dxj = side == 0 ? vec3::Zero() : e;
+          gx[c] = free_tangency_dir(x[ii], x[jj], N[ii], N[jj], dxi, dxj, vec3::Zero(), vec3::Zero());
+          const vec3 dni = side == 0 ? e : vec3::Zero();
+          const vec3 dnj = side == 0 ? vec3::Zero() : e;
+          gn[c] = free_tangency_dir(x[ii], x[jj], N[ii], N[jj], vec3::Zero(), vec3::Zero(), dni, dnj);
+          if (gx[c] != real(0))
+            jt->emplace_back(id0 + row, xc(v) + c, s * gx[c]);
         }
-        emit_n(id0 + row, static_cast<int>(v), s * gn);
+        emit_n(id0 + row, v, s * gn);
       }
     }
     for (size_t sp = 0; sp < (_store_free ? 0 : nS); ++sp, ++row) {

@@ -89,6 +89,91 @@ struct p_span {
   index_t end = 0;
 };
 
+/// Min-norm position shift with `A δ = u` for one projection row, so the
+/// existing `project` is `Π(Ax + u)`. A stencil stores `A⁺`. A row too wide
+/// for that (the centroid pin) has orthogonal rows, so `δ = Aᵀ D⁻¹ u` with
+/// `D` the diagonal of `A Aᵀ`.
+struct dual_lift {
+  index_t begin = 0;
+  int nrows = 0;
+  std::vector<int> cols;
+  Eigen::MatrixXd lift;
+  Eigen::SparseMatrix<double> At;
+  Eigen::VectorXd inv_diag;
+};
+
+inline dual_lift make_dual_lift(index_t begin, index_t end, const std::vector<trip> &trips, size_t t0,
+                                size_t t1) {
+  dual_lift L;
+  L.begin = begin;
+  L.nrows = static_cast<int>(end - begin);
+  if (L.nrows <= 0 || t1 <= t0)
+    return L;
+  std::map<int, int> colmap;
+  for (size_t k = t0; k < t1; ++k) {
+    const int c = static_cast<int>(trips[k].col());
+    if (!colmap.count(c)) {
+      colmap.emplace(c, static_cast<int>(L.cols.size()));
+      L.cols.push_back(c);
+    }
+  }
+  const int nc = static_cast<int>(L.cols.size());
+  if (nc <= 0)
+    return L;
+  const bool dense = L.nrows <= 64 && nc <= 128;
+  if (dense) {
+    Eigen::MatrixXd A = Eigen::MatrixXd::Zero(L.nrows, nc);
+    for (size_t k = t0; k < t1; ++k) {
+      const int r = static_cast<int>(trips[k].row()) - static_cast<int>(begin);
+      const int c = colmap[static_cast<int>(trips[k].col())];
+      if (r >= 0 && r < L.nrows)
+        A(r, c) += trips[k].value();
+    }
+    Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd> cod(A);
+    L.lift = cod.solve(Eigen::MatrixXd::Identity(L.nrows, L.nrows));
+    return L;
+  }
+  std::vector<Eigen::Triplet<double>> atri;
+  atri.reserve(t1 - t0);
+  L.inv_diag = Eigen::VectorXd::Zero(L.nrows);
+  for (size_t k = t0; k < t1; ++k) {
+    const int r = static_cast<int>(trips[k].row()) - static_cast<int>(begin);
+    const int c = colmap[static_cast<int>(trips[k].col())];
+    if (r < 0 || r >= L.nrows)
+      continue;
+    const double v = trips[k].value();
+    atri.emplace_back(c, r, v);
+    L.inv_diag[r] += v * v;
+  }
+  for (int r = 0; r < L.nrows; ++r)
+    L.inv_diag[r] = real(1) / std::max(L.inv_diag[r], 1e-18);
+  L.At.resize(nc, L.nrows);
+  L.At.setFromTriplets(atri.begin(), atri.end());
+  return L;
+}
+
+inline void apply_dual_shift(vecX &q, const dual_lift &L, const vecX &u, real sign) {
+  if (L.nrows <= 0 || L.cols.empty() || L.begin < 0 || L.begin + L.nrows > u.size())
+    return;
+  const auto us = u.segment(L.begin, L.nrows);
+  if (!(us.squaredNorm() > real(0)))
+    return;
+  Eigen::VectorXd d;
+  if (L.lift.size() != 0)
+    d = L.lift * us;
+  else if (L.inv_diag.size() == us.size() && L.At.cols() == us.size())
+    d = L.At * L.inv_diag.cwiseProduct(us);
+  else
+    return;
+  if (d.size() != static_cast<Eigen::Index>(L.cols.size()) || !d.allFinite())
+    return;
+  for (size_t j = 0; j < L.cols.size(); ++j) {
+    const int col = L.cols[j];
+    if (col >= 0 && col < q.size())
+      q[col] += sign * d[static_cast<Eigen::Index>(j)];
+  }
+}
+
 /// Sum of `p` over each constraint's rows. Printed on the same iterations as
 /// the solver trace, and once when `p` or `q` leaves the reals.
 inline void log_p_by_name(int k, const vecX &q, const vecX &p,
@@ -234,15 +319,27 @@ public:
     std::vector<detail::p_span> spans;
     spans.reserve(_constraints.size());
 
+    struct built_rows {
+      index_t begin = 0;
+      index_t end = 0;
+      size_t t0 = 0;
+      size_t t1 = 0;
+      bool gn = false;
+    };
+    std::vector<built_rows> built;
+    built.reserve(_constraints.size());
     for (int i = 0; i < _constraints.size(); i++) {
       auto &constraint = _constraints[i];
       const index_t begin = id0;
-      if (constraint->gauss_newton()) {
+      const size_t t0 = triplets.size();
+      const bool gn = constraint->gauss_newton();
+      if (gn) {
         gn_index.push_back(i);
         constraint->fill_J(q, id0, gn_triplets);
       } else {
         constraint->fill_A(id0, triplets);
       }
+      built.push_back(built_rows{begin, id0, t0, triplets.size(), gn});
       spans.push_back(detail::p_span{constraint->name(), begin, id0});
     }
     const bool has_gn = !gn_index.empty();
@@ -375,12 +472,36 @@ public:
       return (fresh_step && gn_stop_on_fresh_ascent) ||
              (gn_max_ascent_refreshes >= 0 && ascent_refreshes >= gn_max_ascent_refreshes);
     };
+    // One lift per projection row. `dual` is zero at the start of the step,
+    // which is once per rebuilt constraint set in the demo.
+    std::vector<detail::dual_lift> lifts;
+    std::vector<int> lift_at(_constraints.size(), -1);
+    vecX dual = vecX::Zero(id0);
+    last_dual_norm = 0;
+    if (projection_duals) {
+      for (int i = 0; i < static_cast<int>(built.size()); ++i) {
+        if (built[static_cast<size_t>(i)].gn)
+          continue;
+        lift_at[static_cast<size_t>(i)] = static_cast<int>(lifts.size());
+        const built_rows &b = built[static_cast<size_t>(i)];
+        lifts.push_back(detail::make_dual_lift(b.begin, b.end, triplets, b.t0, b.t1));
+      }
+    }
     auto project_all = [&](const vecX &qk) {
       p.setZero();
+      const bool shift = projection_duals && dual.squaredNorm() > real(0);
+      vecX qmut;
+      if (shift)
+        qmut = qk;
       for (int i = 0; i < _constraints.size(); i++) {
         auto &constraint = _constraints[i];
-        if (!constraint->gauss_newton())
-          constraint->project(qk, p);
+        if (constraint->gauss_newton())
+          continue;
+        if (shift && lift_at[static_cast<size_t>(i)] >= 0)
+          detail::apply_dual_shift(qmut, lifts[static_cast<size_t>(lift_at[static_cast<size_t>(i)])], dual, real(1));
+        constraint->project(shift ? qmut : qk, p);
+        if (shift && lift_at[static_cast<size_t>(i)] >= 0)
+          detail::apply_dual_shift(qmut, lifts[static_cast<size_t>(lift_at[static_cast<size_t>(i)])], dual, real(-1));
       }
     };
     // p rows of GN spans are J_ref q, so A^T p carries J_ref^T J_ref q.
@@ -579,7 +700,8 @@ public:
       if (diag && (k == 0 || k % 10 == 0))
         std::cout << "k: " << k << " -pnorm: " << p.norm() << std::endl;
 
-      vecX b = Mh * s + A.transpose() * p;
+      const vecX p_anchor = p;
+      vecX b = Mh * s + A.transpose() * (projection_duals ? vecX(p - dual) : p);
       if (has_gn)
         b -= g_gn;
       if (!b.allFinite()) {
@@ -691,6 +813,18 @@ public:
         }
       }
 
+      if (projection_duals && p_anchor.size() == dual.size() && A.rows() == dual.size()) {
+        const vecX Aq = A * q;
+        real acc = 0;
+        for (const detail::dual_lift &L : lifts) {
+          if (L.nrows <= 0 || L.begin + L.nrows > dual.size())
+            continue;
+          dual.segment(L.begin, L.nrows) += Aq.segment(L.begin, L.nrows) - p_anchor.segment(L.begin, L.nrows);
+          acc += dual.segment(L.begin, L.nrows).squaredNorm();
+        }
+        last_dual_norm = std::sqrt(acc);
+      }
+
       real dq = (q - q0).norm();
       dq_last = dq;
       if (dq < 1e-8)
@@ -793,6 +927,14 @@ public:
   /// Run `audit_variational` on the constraints at the start of each step
   /// and log the table.
   bool run_variational_audit = false;
+  /// ADMM dual on every projection row (Overby, Kaufman, Smith, Tamstorf,
+  /// Stomakhin 2017: projective dynamics is this with the dual left at zero).
+  /// The landing is `Π(Ax + u)` and the right-hand side uses `p − u`.
+  /// Gauss–Newton rows stay at zero: their `p` is the linearization.
+  /// `u` starts at zero each step, so a rebuilt constraint set starts clean.
+  bool projection_duals = true;
+  /// `|u|` after the last accepted iterate of the last step.
+  real last_dual_norm = 0;
   /// The plain factored step (`ldlt`) or the same with the low-mode
   /// correction (`modal`, the buckling preconditioner, `modal_corrector`).
   step_preconditioner preconditioner = step_preconditioner::ldlt;

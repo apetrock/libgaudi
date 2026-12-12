@@ -1,0 +1,27 @@
+---
+description: Mandatory energy→ADMM→C++ gate for quaternionic catalog energies (TODO #1)
+globs:
+  - include/gaudi/hepworth/block/quaternionic_*.hpp
+  - scripts/sympy/cr_poisson/quaternionic_*.py
+  - scripts/sympy/cr_poisson/e3_*_admm.py
+  - scripts/sympy/cr_poisson/MATH.md
+  - docs/TODO.md
+  - docs/quaternionic_energy_pipeline.md
+  - include/gaudi/duchamp/monge_fairing_demo.hpp
+  - tests/principal_curvature_probe.cpp
+---
+
+# Quaternionic energy pipeline
+
+When adding or changing a TODO #1 catalog energy (loxodrome, chiral-as-quaternionic,
+Hopf, Willmore, Möbius family, Dupin, developability, …):
+
+1. Follow [`docs/quaternionic_energy_pipeline.md`](docs/quaternionic_energy_pipeline.md)
+   stages end-to-end. Exemplar: `loxodrome` GN residual on edge `ω`.
+2. Do **not** deliver catalog energies through `frame_rows::set_spoke_targets`
+   or other absolute curvature posing. That shortcut collapsed the tube.
+3. Do **not** mark a catalog item done without sympy CoV, Python ADMM PASS, a
+   real `block_constraint` on frames, and a probe that does not vanish the mesh.
+4. Update MATH.md §19.24 and [`docs/TODO.md`](docs/TODO.md) item 1 in the same turn
+   (paths + probe numbers). Keep the living checklist in
+   `docs/quaternionic_energy_pipeline.md` accurate.

@@ -50,6 +50,8 @@ fetch "https://www.cs.cmu.edu/~kmcrane/Projects/ConformalWillmoreFlow/paper.pdf"
   "crane2013-conformal-willmore-flow.pdf"
 fetch "https://www.yousufsoliman.com/projects/download/ConstrainedWillmoreSurfaces.pdf" \
   "soliman2021-constrained-willmore-surfaces.pdf"
+fetch "https://arxiv.org/pdf/2311.02241.pdf" \
+  "knoppel2023-rolling-spheres-willmore.pdf"
 fetch "https://www3.math.tu-berlin.de/geometrie/Lehre/SS12/MathVisII/Pinkall%20-%201985%20-%20Hopf%20tori%20in%20S3.pdf" \
   "pinkall1985-hopf-tori.pdf"
 fetch "https://www.cs.cmu.edu/~kmcrane/Projects/StripePatterns/paper.pdf" \
@@ -81,5 +83,8 @@ fetch "https://www.cs.cmu.edu/~kmcrane/Projects/TrivialConnections/paper.pdf" \
 
 fetch "https://www.cs.cmu.edu/~kmcrane/Projects/GloballyOptimalDirectionFields/paper.pdf" \
   "knoeppel2013-globally-optimal-direction-fields.pdf"
+
+fetch "https://webhomes.maths.ed.ac.uk/~v1ranick/papers/vanwijk.pdf" \
+  "vanwijk2006-seifert-surfaces.pdf"
 
 echo "done. Update reference/MANIFEST.md if you added new files."

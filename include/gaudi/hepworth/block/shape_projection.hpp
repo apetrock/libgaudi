@@ -3,9 +3,11 @@
 
 #include <vector>
 
+#include "gaudi/hepworth/block/conformal_shear.hpp"
 #include "gaudi/hepworth/block/cr_dirichlet.hpp"
 #include "gaudi/hepworth/block/edge_shape_fair.hpp"
 #include "gaudi/hepworth/block/flat_growth.hpp"
+#include "gaudi/hepworth/block/metric_ring.hpp"
 #include "gaudi/hepworth/block/shape_objectives.hpp"
 #include "gaudi/hepworth/block/shape_operator_datum.hpp"
 #include "gaudi/hepworth/block/shell_constraints.hpp"
@@ -269,6 +271,73 @@ inline void init_shear(const asawa::shell::shell &shell,
   });
 }
 
+/// One row per ring onto `G` applied to the carrier. `w` 0 adds nothing, so
+/// the existing shear is unchanged. `G[v]` is `(d_g, a_g, s_g)`.
+inline void init_metric_ring(const asawa::shell::shell &shell,
+                             std::vector<projection_constraint::ptr> &constraints,
+                             const std::vector<vec3> &x_live, const std::vector<vec3> &x_rest,
+                             const std::vector<char> &valid, std::vector<sim_block::ptr> blocks,
+                             const metric_ring_config &cfg, const std::vector<vec3> &G,
+                             const std::vector<vertex_chart> *charts) {
+  if (!(cfg.w > real(0)) || !std::isfinite(cfg.w) || !charts || blocks.empty() || !blocks[0] ||
+      G.size() != x_rest.size() || x_live.size() != x_rest.size())
+    return;
+  const std::vector<sim_block::ptr> held{blocks[0]};
+  for_each_spoke_ring(shell, x_live, valid, [&](const std::vector<index_t> &ids,
+                                               const std::vector<real> &weights, int) {
+    const size_t vi = static_cast<size_t>(ids[0]);
+    if (vi >= G.size())
+      return;
+    constraints.push_back(metric_ring_row::create(ids, weights, x_rest, G[vi], cfg.w, held, charts));
+  });
+}
+
+/// Move every vertex's `G` toward the metric the live ring realized (`creep`,
+/// then `lag` caps what is left), then add one frame of tangent / bitangent
+/// stretch and skew. `creep` 1 makes the drive relative to the live ring.
+/// `angle` is already resolved (a winding replaces it before this call).
+/// No rows.
+inline void advance_metric_ring(const asawa::shell::shell &shell, const std::vector<vec3> &x_live,
+                                const std::vector<vec3> &x_rest, const std::vector<char> &valid,
+                                const metric_ring_config &cfg, std::vector<vec3> &G,
+                                const std::vector<vertex_chart> *charts) {
+  if (G.size() != x_live.size() || G.size() != x_rest.size())
+    return;
+  const vec3 step = metric_ring_step(cfg.tangent, cfg.bitangent, cfg.angle, cfg.skew);
+  const bool drive = step.squaredNorm() > real(0);
+  const bool relax = cfg.creep > real(0) || cfg.lag > real(0);
+  if (!drive && !relax)
+    return;
+  if (relax && charts) {
+    for_each_spoke_ring(shell, x_live, valid, [&](const std::vector<index_t> &ids,
+                                                 const std::vector<real> &weights, int) {
+      const size_t vi = static_cast<size_t>(ids[0]);
+      if (vi >= G.size() || ids.size() != weights.size() + 1)
+        return;
+      auto row = metric_ring_row::create(ids, weights, x_rest, G[vi], real(1), std::vector<sim_block::ptr>{},
+                                         charts);
+      std::vector<vec3> live(weights.size());
+      const vec3 x0 = x_live[vi];
+      for (size_t k = 0; k < weights.size(); ++k)
+        live[k] = x_live[static_cast<size_t>(ids[k + 1])] - x0;
+      real d = 0, a = 0, s = 0;
+      if (!row->elastic(live, d, a, s))
+        return;
+      // `elastic` is ln U_e on top of G^{1/2}; the metric log moves by twice that.
+      const vec3 miss = real(2) * vec3(d, a, s);
+      G[vi] += cfg.creep * miss;
+      if (cfg.lag > real(0)) {
+        const real left = (real(1) - cfg.creep) * miss.norm();
+        if (left > cfg.lag)
+          G[vi] += miss * ((left - cfg.lag) / left) * (real(1) - cfg.creep);
+      }
+    });
+  }
+  if (drive)
+    for (vec3 &g : G)
+      g += step;
+}
+
 /// The in-plane stretch of one triangle whose curvature tensor `S` (2x2,
 /// face basis) is to become `Sh^-T S Sh^-1`, `Sh` the area-preserving shear
 /// by `sqrt((1 + g) / (1 - g))` along the axis at `angle` from `S`'s k_hi
@@ -349,6 +418,41 @@ inline void init_face_shear(const kusama::stencil_table &tb, const edge_frames &
         continue;
       constraints.push_back(face_stretch_target::create(
           std::array<index_t, 3>{id[0], id[1], id[2]}, x, U, w, held, "face_shear"));
+    }
+  }
+}
+
+/// One `triangle_shear` per face and target. The axis is the mean of the
+/// face's vertex chart directions (`chart_directions`), so a shared chart
+/// gives neighbouring faces the same stretch line. `w` 0 or an empty list
+/// leaves the row off.
+inline void init_triangle_shear(const asawa::shell::shell &shell,
+                                std::vector<projection_constraint::ptr> &constraints,
+                                const std::vector<vec3> &x, real w,
+                                const std::vector<triangle_shear_target> &targets,
+                                const std::vector<vertex_chart> *charts,
+                                std::vector<sim_block::ptr> blocks) {
+  if (!(w > real(0)) || !std::isfinite(w) || targets.empty() || !charts || charts->size() != x.size())
+    return;
+  for (const triangle_shear_target &spec : targets) {
+    if (!std::isfinite(spec.g) || !(std::abs(spec.g) < real(0.999)))
+      continue;
+    const real sigma = std::sqrt((real(1) + spec.g) / (real(1) - spec.g));
+    const std::vector<vec3> dirs = chart_directions(*charts, spec.angle);
+    for (auto fi : shell.get_face_range()) {
+      const asawa::shell::FaceId fid = asawa::shell::face_id(fi);
+      if (shell.fsize(fid) != 3)
+        continue;
+      if (asawa::shell::face_area(shell, fid, x) < real(1e-8))
+        continue;
+      const auto tri = shell.get_tri(fid);
+      vec3 axis = dirs[static_cast<size_t>(tri[0])] + dirs[static_cast<size_t>(tri[1])] +
+                  dirs[static_cast<size_t>(tri[2])];
+      if (!(axis.squaredNorm() > real(1e-16)) || !axis.allFinite())
+        continue;
+      axis.normalize();
+      constraints.push_back(triangle_shear::create(
+          std::vector<index_t>{tri[0], tri[1], tri[2]}, x, axis, sigma, w, blocks));
     }
   }
 }

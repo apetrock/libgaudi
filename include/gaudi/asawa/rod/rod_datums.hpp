@@ -125,12 +125,29 @@ struct real_rest_length_datum : public real_interp_l_datum {
   }
   using real_interp_l_datum::real_interp_l_datum;
 
-  void rod_collapse(rod & /*R*/, index_t c_prev, index_t c0, index_t /*c1*/,
-                    index_t /*c_next*/) override {
+  void rod_collapse(rod &R, index_t c_prev, index_t c0, index_t c1,
+                    index_t c_next) override {
     if (c_prev < 0 || c0 < 0)
       return;
     ensure_index(c_prev);
     ensure_index(c0);
+    if (c1 >= 0 && c_next >= 0) {
+      ensure_index(c1);
+      const auto &px = R.x();
+      const size_t n = px.size();
+      if (static_cast<size_t>(c_prev) < n && static_cast<size_t>(c1) < n &&
+          static_cast<size_t>(c_next) < n) {
+        const real la = (px[c1] - px[c_prev]).norm();
+        const real lb = (px[c_next] - px[c1]).norm();
+        const real lsum = la + lb;
+        if (lsum > real(1e-12)) {
+          const real L_tot = __data[c_prev] + __data[c0] + __data[c1];
+          __data[c_prev] = L_tot * (la / lsum);
+          __data[c1] = L_tot * (lb / lsum);
+          return;
+        }
+      }
+    }
     __data[c_prev] += __data[c0];
   }
 };

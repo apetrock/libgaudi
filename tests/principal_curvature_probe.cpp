@@ -7,6 +7,7 @@
 #include <string>
 
 #include "gaudi/duchamp/monge_fairing_demo.hpp"
+#include "gaudi/hepworth/block/edge_shape_goals.hpp"
 #include "gaudi/hepworth/block/shape_det_conserve.hpp"
 #include "gaudi/hepworth/block/edge_shape_fair.hpp"
 #include "gaudi/kusama/principal_curvature_solver.hpp"
@@ -17,18 +18,28 @@
 // momentum of the vertex velocities, the vertex count, and wall time.
 //
 //   principal_curvature_probe [frames] [label] [w] [pd iterations]
-//                   [remesh] [nodrive] [refresh=K] [backtracks=K] [areafree] [areaband=lo:hi] [warea=W]
+//                   [remesh] [linmid] [nodrive] [refresh=K] [backtracks=K] [areafree] [areaband=lo:hi] [warea=W]
 //                   [solver=contact_net|off] [nmass=C]
-//                   [dupin=W] [dupinreach=R] [dupindeg=D] [wgradtl=W] [wotorus=W] [sarap=W] [sarapfree]
-//                   [wcmc=W] [cmch0=H] [cmcvol] [wtwist=W] [tau0=T] [twangle=A] [wmin=W]
-//                   [growth=x[:y]] [gpower=P] [wgrowth=W] [wdet=W]
-//                   [wchiral=W] [ck0=K] [cangle=DEG] [copen=DEG] [cwind=ring:tube[:hand]] [cmode=rate|held]
-//                   [cwrest=W] [caxis=principal|frame|automatic] [cmeasure=offumb|flat|mean|aniso|klo] [cpow=P]
-//                   [ckeep] [ckmax=K] [cform=curvature|chord]
-//                   [aratio=W] [wshear=W] [samt=S] [swind=ring:tube[:hand]] [spow=P]
-//                   [smeasure=offumb|flat|mean|aniso|klo] [saxis=principal|frame|automatic] [saxisq=Q]
-//                   [wmobius=W] [malpha=A] [mmaxu=U] [msrc=mean|aniso|flat] [mlevel=L] [mbalanced]
+//                   [wotorus=W] [aratio=W] [wshear=W] [samt=S] [swind=ring:tube[:hand]]
+//                   [wmetric=W] [mtan=X] [mbit=Y] [mskew=S] [mangle=RAD] [mwind=ring:tube[:hand]] [mcreep=C] [mlag=L]
+//                   [wsector=W] [sorder=N] [wshape=W] [shorder=N]
+//                   [nmass=M] [cnetproj=0|1] [wcr=W] [crstretch=S] [crshear=G] [crangle=A] [crwind=r:t[:h]] [wtshear=W] [cshear=G] [wconf=W]
 //                   [wflat=W] [fg=G] [fmeasure=flat|mean|aniso|klo|offumb] [fpow=P] [fiso=I] [fangle=DEG] [fwind=ring:tube[:hand]]
+//                   [wlox=W] [k0=K] [psi=RAD] [lwind=ring:tube[:hand]] [qrho=R]
+//                   [loxo=absolute|phase|hopf|trace_free|B0|N1|N2|N3]
+//                   [warmon=W] [ak0=K] [aangle=RAD] [aopen=RAD] [teff=T] [awind=ring:tube[:hand]]
+//                   [wbeta=W] [beta=RAD]
+//                   [wbifur=W] [bifur=michell|perversion|von_karman|pearling]
+//                   [bdrive=D] [mgamma=G] [bmu=M] [blam=L] [bH0=H] [bgamma=G]
+//                   (legacy: tau0=/tauc= → drive=tau0/tauc)
+//                   [rel=0|1] [whopf=W] [H0=H] [zabs=Z] [hpsi=RAD]
+//                   [wwill=W] [wpinch=huber|cross] [rmin=R] [kmax=K]
+//                   [wcmc=W] [cmcmode=constant|mean] [cmch0=H] [cmcaxis=isotropic|anisotropic|k0|k1|both]
+//                   [cmcb=B] [cmcangle=RAD] [cmwind=ring:tube[:hand]] [cmcproj=0|1] [armonproj=0|1]
+//                   [duals=0|1] (ADMM dual on projection rows; default 1)
+//                   [wdupin=W] (alias dupin=) [dchan=k0|k1|both] [dumbilic=E] [wgradtl=W] [wfrank=W] [fumbilic=E]
+//                   [wkmax=W] [kmrmin=R] [kmkmax=K] [kmbeta=B] [wsmem=W] [smode=full|aniso|mean] [screep=C]
+//                   [wlength=W] [wvol=W]   (aliases: wrest/lrest/…→wlength; qvol→wvol)
 //                   [accel=anderson|chebyshev|anderson_chebyshev|none] [freshstop=0|1] [maxascent=K]
 //                   [dump=K] [res=ring:tube] [perturb=P] [wcenter=W] [recenter] [bend=W] [damp=D] [memory=W]
 //                   [qcwarn=Q] [noqc] [ascentrefresh] [ascenttol=T] [audit] [modes=K] [tau=T] [lmax=L]
@@ -111,13 +122,30 @@ int principal_curvature_probe_main(int argc, char **argv) {
     const std::string flag = argv[a];
     if (flag == "remesh") {
       remesh = true;
+    } else if (flag == "linmid") {
+      // Old behaviour: split / collapse at the chord midpoint (A/B for the curved midpoint).
+      cfg.curved_midpoints = false;
     } else if (flag == "nodrive") {
-      cfg.shape.w_growth = 0;
-      cfg.shape.w_det = 0;
-      cfg.shape.w_dupin = 0;
-      cfg.shape.w_grad_traceless = 0;
-      cfg.shape.w_shape_arap = 0;
-      std::cout << "shape drives off\n";
+      cfg.quaternionic.w_loxodrome = 0;
+      cfg.quaternionic.w_chiral = 0;
+      cfg.quaternionic.w_writhe = 0;
+      cfg.quaternionic.w_twist_bifurcation = 0;
+      cfg.quaternionic.w_hopf = 0;
+      cfg.quaternionic.w_willmore = 0;
+      cfg.quaternionic.w_cmc = 0;
+      cfg.quaternionic.w_dupin = 0;
+      cfg.quaternionic.w_gradtl = 0;
+      cfg.quaternionic.w_frank = 0;
+      cfg.quaternionic.shape_sector.w = 0;
+      cfg.quaternionic.w_kappa_max = 0;
+      cfg.quaternionic.w_shape_memory = 0;
+      cfg.position.w_flat_growth = 0;
+      cfg.position.w_osculating_torus = 0;
+      std::cout << "drives off\n";
+    } else if (flag.rfind("gauge=", 0) == 0) {
+      cfg.step.carry_gauge = std::atoi(flag.c_str() + 6) != 0;
+    } else if (flag.rfind("duals=", 0) == 0) {
+      cfg.step.projection_duals = std::atoi(flag.c_str() + 6) != 0;
     } else if (flag.rfind("refresh=", 0) == 0) {
       cfg.step.gn_refresh_every = std::atoi(flag.c_str() + 8);
     } else if (flag.rfind("areaband=", 0) == 0) {
@@ -128,44 +156,21 @@ int principal_curvature_probe_main(int argc, char **argv) {
       band.lo = std::atof(v.substr(0, c).c_str());
       band.hi = c == std::string::npos ? band.lo : std::atof(v.substr(c + 1).c_str());
     } else if (flag.rfind("warea=", 0) == 0) {
-      cfg.position.area.w = std::atof(flag.c_str() + 6);
-    } else if (flag.rfind("growth=", 0) == 0) {
-      // x[:y] along the tight direction (or the first entry's angle).
-      const std::string v = flag.substr(7);
-      const size_t c = v.find(':');
-      hepworth::block::curvature_growth_target g =
-          cfg.shape.growth.empty() ? hepworth::block::curvature_growth_target{} : cfg.shape.growth[0];
-      g.x = std::atof(v.substr(0, c).c_str());
-      g.y = c == std::string::npos ? real(0) : std::atof(v.substr(c + 1).c_str());
-      cfg.shape.growth = {g};
-      if (!(cfg.shape.w_growth > 0))
-        cfg.shape.w_growth = 1;
-    } else if (flag.rfind("gpower=", 0) == 0) {
-      // Curvature feedback on the growth entry (`curvature_growth_target::power`).
-      if (cfg.shape.growth.empty())
-        cfg.shape.growth = {hepworth::block::curvature_growth_target{}};
-      for (auto &g : cfg.shape.growth)
-        g.power = std::atof(flag.c_str() + 7);
-    } else if (flag.rfind("wgrowth=", 0) == 0) {
-      cfg.shape.w_growth = std::atof(flag.c_str() + 8);
-    } else if (flag.rfind("wdet=", 0) == 0) {
-      cfg.shape.w_det = std::atof(flag.c_str() + 5);
+      cfg.position.w_area = std::atof(flag.c_str() + 6);
     } else if (flag == "areafree") {
       // The axis-ratio rows' area free, as before the band.
       for (auto &e : cfg.position.axis_ratio)
         e.area = hepworth::block::area_band::free();
-    } else if (flag.rfind("sarap=", 0) == 0) {
-      cfg.shape.w_shape_arap = std::atof(flag.c_str() + 6);
-    } else if (flag == "sarapfree") {
-      cfg.shape.shape_arap_mean = false;
-    } else if (flag.rfind("wgradtl=", 0) == 0) {
-      cfg.shape.w_grad_traceless = std::atof(flag.c_str() + 8);
     } else if (flag.rfind("wotorus=", 0) == 0) {
-      cfg.project.w_osculating_torus = std::atof(flag.c_str() + 8);
+      cfg.position.w_osculating_torus = std::atof(flag.c_str() + 8);
     } else if (flag.rfind("wcenter=", 0) == 0) {
       cfg.position.w_center = std::atof(flag.c_str() + 8);
     } else if (flag == "recenter") {
       cfg.position.recenter = true;
+    } else if (flag == "shearfree") {
+      // The shear entries' ring-area band free (areafree frees the axis ratio's).
+      for (auto &e : cfg.position.shear)
+        e.area = hepworth::block::area_band::free();
     } else if (flag.rfind("solver=", 0) == 0) {
       const std::string v = flag.substr(7);
       using cs = gaudi::duchamp::curvature_solver;
@@ -179,28 +184,64 @@ int principal_curvature_probe_main(int argc, char **argv) {
                                                    : sa::anderson;
     } else if (flag.rfind("nmass=", 0) == 0) {
       eig.contact_normal_mass = std::atof(flag.c_str() + 6);
+    } else if (flag.rfind("cnetproj=", 0) == 0) {
+      eig.rows = std::atoi(flag.c_str() + 9) != 0 ? gaudi::duchamp::contact_rows::projection
+                                                  : gaudi::duchamp::contact_rows::gn;
     } else if (flag.rfind("wshear=", 0) == 0) {
       cfg.position.w_shear = std::atof(flag.c_str() + 7);
-    } else if (flag.rfind("spow=", 0) == 0) {
-      for (auto &e : cfg.position.shear)
-        e.power = std::atof(flag.c_str() + 5);
-    } else if (flag.rfind("smeasure=", 0) == 0) {
-      const std::string v = flag.substr(9);
-      using gm = hepworth::block::growth_measure;
-      for (auto &e : cfg.position.shear)
-        e.measure = v == "flat"    ? gm::flatness
-                    : v == "mean"  ? gm::mean_curvature
-                    : v == "aniso" ? gm::anisotropy
-                    : v == "klo"   ? gm::k_lo
-                                   : gm::off_umbilic;
-    } else if (flag.rfind("saxis=", 0) == 0) {
+    } else if (flag.rfind("wshape=", 0) == 0) {
+      cfg.quaternionic.shape_sector.w = std::atof(flag.c_str() + 7);
+    } else if (flag.rfind("shorder=", 0) == 0) {
+      cfg.quaternionic.shape_sector.order = std::atoi(flag.c_str() + 8);
+    } else if (flag.rfind("wsector=", 0) == 0) {
+      cfg.position.sector.w = std::atof(flag.c_str() + 8);
+    } else if (flag.rfind("sorder=", 0) == 0) {
+      cfg.position.sector.order = std::atoi(flag.c_str() + 7);
+    } else if (flag.rfind("wmetric=", 0) == 0) {
+      cfg.position.metric_ring.w = std::atof(flag.c_str() + 8);
+    } else if (flag.rfind("mtan=", 0) == 0) {
+      cfg.position.metric_ring.tangent = std::atof(flag.c_str() + 5);
+    } else if (flag.rfind("mbit=", 0) == 0) {
+      cfg.position.metric_ring.bitangent = std::atof(flag.c_str() + 5);
+    } else if (flag.rfind("mskew=", 0) == 0) {
+      cfg.position.metric_ring.skew = std::atof(flag.c_str() + 6);
+    } else if (flag.rfind("mangle=", 0) == 0) {
+      cfg.position.metric_ring.angle = std::atof(flag.c_str() + 7);
+    } else if (flag.rfind("mwind=", 0) == 0) {
+      auto &w = cfg.position.metric_ring.winding;
       const std::string v = flag.substr(6);
-      using ax = hepworth::block::shear_axis;
-      for (auto &e : cfg.position.shear)
-        e.axis = v == "principal" ? ax::principal : v == "frame" ? ax::frame : ax::automatic;
-    } else if (flag.rfind("saxisq=", 0) == 0) {
-      for (auto &e : cfg.position.shear)
-        e.axis_q = std::atof(flag.c_str() + 7);
+      const size_t a = v.find(':'), b = a == std::string::npos ? a : v.find(':', a + 1);
+      w.ring = std::atoi(v.substr(0, a).c_str());
+      w.tube = a == std::string::npos ? 0 : std::atoi(v.substr(a + 1, b - a - 1).c_str());
+      if (b != std::string::npos)
+        w.handedness = std::atoi(v.substr(b + 1).c_str());
+    } else if (flag.rfind("mcreep=", 0) == 0) {
+      cfg.position.metric_ring.creep = std::atof(flag.c_str() + 7);
+    } else if (flag.rfind("mlag=", 0) == 0) {
+      cfg.position.metric_ring.lag = std::atof(flag.c_str() + 5);
+    } else if (flag.rfind("wcr=", 0) == 0) {
+      cfg.position.w_cr = std::atof(flag.c_str() + 4);
+    } else if (flag.rfind("crstretch=", 0) == 0) {
+      cfg.position.cross_ratio.stretch = std::atof(flag.c_str() + 10);
+    } else if (flag.rfind("crshear=", 0) == 0) {
+      cfg.position.cross_ratio.shear = std::atof(flag.c_str() + 8);
+    } else if (flag.rfind("crangle=", 0) == 0) {
+      cfg.position.cross_ratio.angle = std::atof(flag.c_str() + 8);
+    } else if (flag.rfind("crwind=", 0) == 0) {
+      auto &w = cfg.position.cross_ratio.winding;
+      const std::string v = flag.substr(7);
+      const size_t a = v.find(':'), b = a == std::string::npos ? a : v.find(':', a + 1);
+      w.ring = std::atoi(v.substr(0, a).c_str());
+      w.tube = a == std::string::npos ? 0 : std::atoi(v.substr(a + 1, b - a - 1).c_str());
+      if (b != std::string::npos)
+        w.handedness = std::atoi(v.substr(b + 1).c_str());
+    } else if (flag.rfind("wtshear=", 0) == 0) {
+      cfg.position.w_triangle_shear = std::atof(flag.c_str() + 8);
+    } else if (flag.rfind("cshear=", 0) == 0) {
+      for (auto &e : cfg.position.triangle_shear)
+        e.g = std::atof(flag.c_str() + 7);
+    } else if (flag.rfind("wconf=", 0) == 0) {
+      cfg.position.w_conformal = std::atof(flag.c_str() + 6);
     } else if (flag.rfind("samt=", 0) == 0) {
       for (auto &e : cfg.position.shear)
         e.shear = std::atof(flag.c_str() + 5);
@@ -212,21 +253,6 @@ int principal_curvature_probe_main(int argc, char **argv) {
       w.ring = std::atoi(v.substr(0, a).c_str());
       w.tube = a == std::string::npos ? 0 : std::atoi(v.substr(a + 1, b - a - 1).c_str());
       w.handedness = b == std::string::npos ? 1 : std::atoi(v.substr(b + 1).c_str());
-    } else if (flag.rfind("wmobius=", 0) == 0) {
-      cfg.position.w_mobius = std::atof(flag.c_str() + 8);
-    } else if (flag.rfind("malpha=", 0) == 0) {
-      cfg.position.mobius.alpha = std::atof(flag.c_str() + 7);
-    } else if (flag.rfind("mmaxu=", 0) == 0) {
-      cfg.position.mobius.max_u = std::atof(flag.c_str() + 6);
-    } else if (flag.rfind("msrc=", 0) == 0) {
-      const std::string v = flag.substr(5);
-      cfg.position.mobius.source = v == "mean"   ? hepworth::block::mobius_source::mean_curvature
-                                   : v == "flat" ? hepworth::block::mobius_source::flat
-                                                 : hepworth::block::mobius_source::anisotropy;
-    } else if (flag.rfind("mlevel=", 0) == 0) {
-      cfg.position.mobius.level = std::atof(flag.c_str() + 7);
-    } else if (flag == "mbalanced") {
-      cfg.position.mobius.balanced = true;
     } else if (flag.rfind("wflat=", 0) == 0) {
       cfg.position.w_flat_growth = std::atof(flag.c_str() + 6);
     } else if (flag.rfind("fg=", 0) == 0) {
@@ -253,70 +279,13 @@ int principal_curvature_probe_main(int argc, char **argv) {
       w.ring = std::atoi(v.substr(0, a).c_str());
       w.tube = a == std::string::npos ? 0 : std::atoi(v.substr(a + 1, b - a - 1).c_str());
       w.handedness = b == std::string::npos ? 1 : std::atoi(v.substr(b + 1).c_str());
-    } else if (flag.rfind("dupinreach=", 0) == 0) {
-      cfg.shape.dupin_reach = std::atof(flag.c_str() + 11);
-    } else if (flag.rfind("dupindeg=", 0) == 0) {
-      cfg.shape.dupin_degree = std::atoi(flag.c_str() + 9);
-    } else if (flag.rfind("wcmc=", 0) == 0) {
-      cfg.shape.w_tension = std::atof(flag.c_str() + 5);
-    } else if (flag.rfind("cmch0=", 0) == 0) {
-      cfg.shape.tension.kind = hepworth::block::tension_target::mode::constant;
-      cfg.shape.tension.h0 = std::atof(flag.c_str() + 6);
-    } else if (flag == "cmcvol") {
-      cfg.shape.tension.kind = hepworth::block::tension_target::mode::volume;
-    } else if (flag.rfind("wchiral=", 0) == 0) {
-      cfg.shape.w_chiral = std::atof(flag.c_str() + 8);
-    } else if (flag.rfind("ckmax=", 0) == 0) {
-      cfg.shape.chiral.k_max = std::atof(flag.c_str() + 6);
-    } else if (flag == "ckeep") {
-      cfg.shape.chiral.keep_eigenvalues = true;
-    } else if (flag.rfind("cform=", 0) == 0) {
-      cfg.shape.chiral_form = flag.substr(6) == "chord" ? hepworth::block::spoke_target_form::chord
-                                                        : hepworth::block::spoke_target_form::curvature;
     } else if (flag.rfind("cwrest=", 0) == 0) {
-      cfg.shape.w_chiral_rest = std::atof(flag.c_str() + 7);
-    } else if (flag.rfind("ck0=", 0) == 0) {
-      cfg.shape.chiral.k0 = std::atof(flag.c_str() + 4);
-    } else if (flag.rfind("cangle=", 0) == 0) {
-      cfg.shape.chiral.angle = std::atof(flag.c_str() + 7) * real(M_PI) / real(180);
-    } else if (flag.rfind("copen=", 0) == 0) {
-      cfg.shape.chiral.opening = std::atof(flag.c_str() + 6) * real(M_PI) / real(180);
-    } else if (flag.rfind("cpow=", 0) == 0) {
-      cfg.shape.chiral.power = std::atof(flag.c_str() + 5);
-    } else if (flag.rfind("cmode=", 0) == 0) {
-      cfg.shape.chiral.mode =
-          flag.substr(6) == "rate" ? hepworth::block::chiral_mode::rate : hepworth::block::chiral_mode::held;
-    } else if (flag.rfind("caxis=", 0) == 0) {
-      const std::string v = flag.substr(6);
-      using ax = hepworth::block::shear_axis;
-      cfg.shape.chiral.axis = v == "principal" ? ax::principal : v == "frame" ? ax::frame : ax::automatic;
-    } else if (flag.rfind("cmeasure=", 0) == 0) {
-      const std::string v = flag.substr(9);
-      using gm = hepworth::block::growth_measure;
-      cfg.shape.chiral.measure = v == "flat"    ? gm::flatness
-                                 : v == "mean"  ? gm::mean_curvature
-                                 : v == "aniso" ? gm::anisotropy
-                                 : v == "klo"   ? gm::k_lo
-                                                : gm::off_umbilic;
-    } else if (flag.rfind("cwind=", 0) == 0) {
-      auto &w = cfg.shape.chiral.winding;
-      const std::string v = flag.substr(6);
-      const size_t a = v.find(':'), b = a == std::string::npos ? a : v.find(':', a + 1);
-      w.ring = std::atoi(v.substr(0, a).c_str());
-      w.tube = a == std::string::npos ? 0 : std::atoi(v.substr(a + 1, b - a - 1).c_str());
-      w.handedness = b == std::string::npos ? 1 : std::atoi(v.substr(b + 1).c_str());
-    } else if (flag.rfind("wtwist=", 0) == 0) {
-      cfg.shape.w_twist = std::atof(flag.c_str() + 7);
-    } else if (flag.rfind("tau0=", 0) == 0) {
-      cfg.shape.tau0 = std::atof(flag.c_str() + 5);
-    } else if (flag.rfind("twangle=", 0) == 0) {
-      cfg.shape.twist_angle = std::atof(flag.c_str() + 8);
+      // Legacy spoke-chiral rest → position length hold.
+      cfg.position.w_length = std::max(cfg.position.w_length, std::atof(flag.c_str() + 7));
     } else if (flag.rfind("freshstop=", 0) == 0) {
       cfg.step.gn_stop_on_fresh_ascent = std::atoi(flag.c_str() + 10) != 0;
     } else if (flag.rfind("maxascent=", 0) == 0) {
       cfg.step.gn_max_ascent_refreshes = std::atoi(flag.c_str() + 10);
-    } else if (flag.rfind("wmin=", 0) == 0) {
-      cfg.shape.w_minimizer = std::atof(flag.c_str() + 5);
     } else if (flag.rfind("dump=", 0) == 0) {
       dump_every = std::atoi(flag.c_str() + 5);
     } else if (flag.rfind("res=", 0) == 0) {
@@ -330,12 +299,14 @@ int principal_curvature_probe_main(int argc, char **argv) {
       cfg.perturb = std::atof(flag.c_str() + 8);
     } else if (flag.rfind("aratio=", 0) == 0) {
       cfg.position.w_axis_ratio = std::atof(flag.c_str() + 7);
-    } else if (flag.rfind("bend=", 0) == 0) {
-      cfg.position.w_bend = std::atof(flag.c_str() + 5);
+    } else if (flag.rfind("bend=", 0) == 0 || flag.rfind("wbend=", 0) == 0) {
+      const size_t eq = flag.find('=');
+      cfg.position.w_bend = std::atof(flag.c_str() + eq + 1);
     } else if (flag.rfind("damp=", 0) == 0) {
       cfg.step.damping = std::atof(flag.c_str() + 5);
     } else if (flag.rfind("memory=", 0) == 0) {
-      cfg.position.w_memory = std::atof(flag.c_str() + 7);
+      // Shape-space / dirichlet memory removed; ignore.
+      (void)flag;
     } else if (flag.rfind("backtracks=", 0) == 0) {
       cfg.step.gn_backtracks = std::atoi(flag.c_str() + 11);
     } else if (flag.rfind("qcwarn=", 0) == 0) {
@@ -344,8 +315,22 @@ int principal_curvature_probe_main(int argc, char **argv) {
       cfg.qc.enabled = false;
     } else if (flag.rfind("ascenttol=", 0) == 0) {
       cfg.step.gn_ascent_tol = std::atof(flag.c_str() + 10);
+    } else if (flag.rfind("wdupin=", 0) == 0) {
+      cfg.quaternionic.w_dupin = std::atof(flag.c_str() + 7);
     } else if (flag.rfind("dupin=", 0) == 0) {
-      cfg.shape.w_dupin = std::atof(flag.c_str() + 6);
+      // Alias → quaternionic Dupin energy (not shape-space frame_rows).
+      cfg.quaternionic.w_dupin = std::atof(flag.c_str() + 6);
+    } else if (flag.rfind("dchan=", 0) == 0) {
+      // Characteristic channel: k0 | k1 | both.
+      const std::string v = flag.substr(6);
+      using C = gaudi::hepworth::block::characteristic_channel;
+      cfg.quaternionic.dupin.channel = v == "k0" ? C::k0 : v == "k1" ? C::k1 : C::both;
+    } else if (flag.rfind("dumbilic=", 0) == 0) {
+      cfg.quaternionic.dupin.umbilic = std::atof(flag.c_str() + 9);
+    } else if (flag.rfind("wfrank=", 0) == 0) {
+      cfg.quaternionic.w_frank = std::atof(flag.c_str() + 7);
+    } else if (flag.rfind("fumbilic=", 0) == 0) {
+      cfg.quaternionic.frank.umbilic = std::atof(flag.c_str() + 9);
     } else if (flag.rfind("modes=", 0) == 0) {
       cfg.step.preconditioner = hepworth::block::step_preconditioner::modal;
       cfg.step.modal.modes = std::atoi(flag.c_str() + 6);
@@ -357,6 +342,191 @@ int principal_curvature_probe_main(int argc, char **argv) {
       cfg.step.audit_variational = true;
     } else if (flag == "ascentrefresh") {
       cfg.step.gn_refresh_on_ascent = true;
+    } else if (flag.rfind("rel=", 0) == 0) {
+      // Elastic targets: loxodrome absolute and Hopf read from frame-start (k, tau).
+      const bool on = std::atoi(flag.c_str() + 4) != 0;
+      cfg.quaternionic.loxodrome.relative = on;
+      cfg.quaternionic.hopf.relative = on;
+    } else if (flag.rfind("wlox=", 0) == 0) {
+      cfg.quaternionic.w_loxodrome = std::atof(flag.c_str() + 5);
+    } else if (flag.rfind("k0=", 0) == 0) {
+      cfg.quaternionic.loxodrome.kappa0 = std::atof(flag.c_str() + 3);
+    } else if (flag.rfind("psi=", 0) == 0) {
+      cfg.quaternionic.loxodrome.psi = std::atof(flag.c_str() + 4);
+    } else if (flag.rfind("lwind=", 0) == 0) {
+      auto &w = cfg.quaternionic.loxodrome.winding;
+      const std::string v = flag.substr(6);
+      const size_t a = v.find(':'), b = a == std::string::npos ? a : v.find(':', a + 1);
+      w.ring = std::atoi(v.substr(0, a).c_str());
+      w.tube = a == std::string::npos ? 0 : std::atoi(v.substr(a + 1, b - a - 1).c_str());
+      w.handedness = b == std::string::npos ? 1 : std::atoi(v.substr(b + 1).c_str());
+    } else if (flag.rfind("qrho=", 0) == 0) {
+      cfg.quaternionic.rho = std::atof(flag.c_str() + 5);
+    } else if (flag.rfind("wlength=", 0) == 0 || flag.rfind("wrest=", 0) == 0 ||
+               flag.rfind("lrest=", 0) == 0 || flag.rfind("crest=", 0) == 0 ||
+               flag.rfind("brest=", 0) == 0 || flag.rfind("hrest=", 0) == 0 ||
+               flag.rfind("wlrest=", 0) == 0 || flag.rfind("cmcrest=", 0) == 0) {
+      const size_t eq = flag.find('=');
+      cfg.position.w_length = std::atof(flag.c_str() + eq + 1);
+    } else if (flag.rfind("wvol=", 0) == 0 || flag.rfind("qvol=", 0) == 0) {
+      const size_t eq = flag.find('=');
+      cfg.position.w_volume = std::atof(flag.c_str() + eq + 1);
+    } else if (flag.rfind("loxo=", 0) == 0) {
+      const std::string v = flag.substr(5);
+      using R = gaudi::hepworth::block::loxodrome_residual;
+      if (v == "absolute" || v == "B0" || v == "b0")
+        cfg.quaternionic.loxodrome.residual = R::absolute;
+      else if (v == "phase" || v == "N1" || v == "n1")
+        cfg.quaternionic.loxodrome.residual = R::phase;
+      else if (v == "hopf" || v == "N2" || v == "n2")
+        cfg.quaternionic.loxodrome.residual = R::hopf;
+      else if (v == "trace_free" || v == "N3" || v == "n3")
+        cfg.quaternionic.loxodrome.residual = R::trace_free;
+    } else if (flag.rfind("wbeta=", 0) == 0) {
+      cfg.quaternionic.w_writhe = std::atof(flag.c_str() + 6);
+    } else if (flag.rfind("beta=", 0) == 0) {
+      cfg.quaternionic.writhe.beta = std::atof(flag.c_str() + 5);
+    } else if (flag.rfind("warmon=", 0) == 0) {
+      cfg.quaternionic.w_chiral = std::atof(flag.c_str() + 7);
+    } else if (flag.rfind("ak0=", 0) == 0) {
+      cfg.quaternionic.chiral.k0 = std::atof(flag.c_str() + 4);
+    } else if (flag.rfind("aangle=", 0) == 0) {
+      cfg.quaternionic.chiral.angle = std::atof(flag.c_str() + 7);
+    } else if (flag.rfind("aopen=", 0) == 0) {
+      cfg.quaternionic.chiral.opening = std::atof(flag.c_str() + 6);
+    } else if (flag.rfind("teff=", 0) == 0) {
+      cfg.quaternionic.chiral.t_eff = std::atof(flag.c_str() + 5);
+    } else if (flag.rfind("awind=", 0) == 0) {
+      auto &w = cfg.quaternionic.chiral.winding;
+      const std::string v = flag.substr(6);
+      const size_t a = v.find(':'), b = a == std::string::npos ? a : v.find(':', a + 1);
+      w.ring = std::atoi(v.substr(0, a).c_str());
+      w.tube = a == std::string::npos ? 0 : std::atoi(v.substr(a + 1, b - a - 1).c_str());
+      w.handedness = b == std::string::npos ? 1 : std::atoi(v.substr(b + 1).c_str());
+    } else if (flag.rfind("wbifur=", 0) == 0) {
+      cfg.quaternionic.w_twist_bifurcation = std::atof(flag.c_str() + 7);
+    } else if (flag.rfind("bifur=", 0) == 0) {
+      const std::string v = flag.substr(6);
+      using K = gaudi::hepworth::block::twist_bifurcation_kind;
+      if (v == "michell" || v == "twist")
+        cfg.quaternionic.twist_bifurcation.kind = K::michell;
+      else if (v == "perversion")
+        cfg.quaternionic.twist_bifurcation.kind = K::perversion;
+      else if (v == "von_karman" || v == "vonkarman" || v == "karman")
+        cfg.quaternionic.twist_bifurcation.kind = K::von_karman;
+      else if (v == "pearling" || v == "pearl")
+        cfg.quaternionic.twist_bifurcation.kind = K::pearling;
+    } else if (flag.rfind("bdrive=", 0) == 0) {
+      cfg.quaternionic.twist_bifurcation.drive = std::atof(flag.c_str() + 7);
+    } else if (flag.rfind("mgamma=", 0) == 0) {
+      cfg.quaternionic.twist_bifurcation.michell_gamma = std::atof(flag.c_str() + 7);
+    } else if (flag.rfind("tau0=", 0) == 0) {
+      // Legacy: drive = tau0 / tauc.
+      cfg.quaternionic.twist_bifurcation.tau0 = std::atof(flag.c_str() + 5);
+      const real tc = std::max(std::abs(cfg.quaternionic.twist_bifurcation.tau_c), 1e-12);
+      cfg.quaternionic.twist_bifurcation.drive = cfg.quaternionic.twist_bifurcation.tau0 / tc;
+    } else if (flag.rfind("tauc=", 0) == 0) {
+      cfg.quaternionic.twist_bifurcation.tau_c = std::atof(flag.c_str() + 5);
+      const real tc = std::max(std::abs(cfg.quaternionic.twist_bifurcation.tau_c), 1e-12);
+      cfg.quaternionic.twist_bifurcation.drive = cfg.quaternionic.twist_bifurcation.tau0 / tc;
+    } else if (flag.rfind("bmu=", 0) == 0) {
+      cfg.quaternionic.twist_bifurcation.mu = std::atof(flag.c_str() + 4);
+    } else if (flag.rfind("blam=", 0) == 0) {
+      cfg.quaternionic.twist_bifurcation.lambda = std::atof(flag.c_str() + 5);
+    } else if (flag.rfind("bH0=", 0) == 0) {
+      cfg.quaternionic.twist_bifurcation.H0 = std::atof(flag.c_str() + 4);
+    } else if (flag.rfind("bgamma=", 0) == 0) {
+      cfg.quaternionic.twist_bifurcation.gamma = std::atof(flag.c_str() + 7);
+    } else if (flag.rfind("whopf=", 0) == 0) {
+      cfg.quaternionic.w_hopf = std::atof(flag.c_str() + 6);
+    } else if (flag.rfind("H0=", 0) == 0) {
+      cfg.quaternionic.hopf.H0 = std::atof(flag.c_str() + 3);
+    } else if (flag.rfind("zabs=", 0) == 0) {
+      cfg.quaternionic.hopf.zabs = std::atof(flag.c_str() + 5);
+    } else if (flag.rfind("hpsi=", 0) == 0) {
+      cfg.quaternionic.hopf.psi = std::atof(flag.c_str() + 5);
+    } else if (flag.rfind("wwill=", 0) == 0) {
+      cfg.quaternionic.w_willmore = std::atof(flag.c_str() + 6);
+    } else if (flag.rfind("wpinch=", 0) == 0) {
+      const std::string v = flag.substr(7);
+      using P = gaudi::hepworth::block::willmore_pinch;
+      if (v == "huber")
+        cfg.quaternionic.willmore.pinch = P::huber;
+      else if (v == "cross" || v == "lcr" || v == "cetm")
+        cfg.quaternionic.willmore.pinch = P::cross;
+    } else if (flag.rfind("rmin=", 0) == 0) {
+      cfg.quaternionic.willmore.r_min = std::atof(flag.c_str() + 5);
+    } else if (flag.rfind("kmax=", 0) == 0) {
+      cfg.quaternionic.willmore.kappa_max = std::atof(flag.c_str() + 5);
+    } else if (flag.rfind("wkmax=", 0) == 0) {
+      cfg.quaternionic.w_kappa_max = std::atof(flag.c_str() + 6);
+    } else if (flag.rfind("kmrmin=", 0) == 0) {
+      cfg.quaternionic.kappa_max.r_min = std::atof(flag.c_str() + 7);
+    } else if (flag.rfind("kmkmax=", 0) == 0) {
+      cfg.quaternionic.kappa_max.kappa_max = std::atof(flag.c_str() + 7);
+    } else if (flag.rfind("kmbeta=", 0) == 0) {
+      cfg.quaternionic.kappa_max.beta = std::atof(flag.c_str() + 7);
+    } else if (flag.rfind("wsmem=", 0) == 0) {
+      cfg.quaternionic.w_shape_memory = std::atof(flag.c_str() + 6);
+    } else if (flag.rfind("smode=", 0) == 0) {
+      const std::string v = flag.substr(6);
+      using M = gaudi::hepworth::block::shape_memory_mode;
+      if (v == "full")
+        cfg.quaternionic.shape_memory.mode = M::full;
+      else if (v == "aniso" || v == "anisotropy")
+        cfg.quaternionic.shape_memory.mode = M::anisotropy;
+      else if (v == "mean" || v == "h")
+        cfg.quaternionic.shape_memory.mode = M::mean;
+    } else if (flag.rfind("screep=", 0) == 0) {
+      cfg.quaternionic.shape_memory.creep = std::atof(flag.c_str() + 7);
+    } else if (flag.rfind("wcmc=", 0) == 0) {
+      cfg.quaternionic.w_cmc = std::atof(flag.c_str() + 5);
+    } else if (flag.rfind("cmcmode=", 0) == 0) {
+      const std::string v = flag.substr(8);
+      using M = gaudi::hepworth::block::cmc_mode;
+      if (v == "constant" || v == "const")
+        cfg.quaternionic.cmc.mode = M::constant;
+      else if (v == "mean")
+        cfg.quaternionic.cmc.mode = M::mean;
+    } else if (flag.rfind("cmch0=", 0) == 0) {
+      cfg.quaternionic.cmc.H0 = std::atof(flag.c_str() + 6);
+    } else if (flag.rfind("cmcb=", 0) == 0) {
+      cfg.quaternionic.cmc.axis = gaudi::hepworth::block::cmc_axis::anisotropic;
+      cfg.quaternionic.cmc.aniso.binormal = std::atof(flag.c_str() + 5);
+    } else if (flag.rfind("cmcangle=", 0) == 0) {
+      cfg.quaternionic.cmc.axis = gaudi::hepworth::block::cmc_axis::anisotropic;
+      cfg.quaternionic.cmc.aniso.angle = std::atof(flag.c_str() + 9);
+    } else if (flag.rfind("cmwind=", 0) == 0) {
+      cfg.quaternionic.cmc.axis = gaudi::hepworth::block::cmc_axis::anisotropic;
+      auto &w = cfg.quaternionic.cmc.aniso.winding;
+      const std::string v = flag.substr(7);
+      const size_t a = v.find(':'), b = a == std::string::npos ? a : v.find(':', a + 1);
+      w.ring = std::atoi(v.substr(0, a).c_str());
+      w.tube = a == std::string::npos ? 0 : std::atoi(v.substr(a + 1, b - a - 1).c_str());
+      w.handedness = b == std::string::npos ? 1 : std::atoi(v.substr(b + 1).c_str());
+    } else if (flag.rfind("cmcaxis=", 0) == 0) {
+      const std::string v = flag.substr(8);
+      using A = gaudi::hepworth::block::cmc_axis;
+      auto &cmc = cfg.quaternionic.cmc;
+      if (v == "k0") {
+        cmc.axis = A::anisotropic;
+        cmc.aniso.angle = 0;
+        cmc.aniso.binormal = 0;
+      } else if (v == "k1") {
+        cmc.axis = A::anisotropic;
+        cmc.aniso.angle = 0;
+        cmc.aniso.binormal = 1;
+      } else if (v == "aniso" || v == "anisotropic") {
+        cmc.axis = A::anisotropic;
+      } else {
+        cmc.axis = A::isotropic;
+      }
+    } else if (flag.rfind("cmcproj=", 0) == 0) {
+      cfg.quaternionic.cmc_projection = std::atoi(flag.c_str() + 8) != 0;
+    } else if (flag.rfind("armonproj=", 0) == 0) {
+      cfg.quaternionic.chiral_projection = std::atoi(flag.c_str() + 10) != 0;
+    } else if (flag.rfind("wgradtl=", 0) == 0) {
+      cfg.quaternionic.w_gradtl = std::atof(flag.c_str() + 8);
     }
   }
   std::cout << "target " << target << "  w_coupling " << eig.w_coupling << "  backtracks " << cfg.step.gn_backtracks << "  refresh "
@@ -652,7 +822,7 @@ int principal_curvature_probe_main(int argc, char **argv) {
               << std::sqrt(std::max(turn2 / std::max(nt, 1) -
                                         std::pow(turn / std::max(nt, 1), 2),
                                     real(0)))
-              << "  asym " << asym << "  corez " << corez << "  mobiusu " << demo->mobius_u_range()
+              << "  asym " << asym << "  corez " << corez
               << "  |L| " << Lmom.norm() << "  verts " << x.size()
               << "  wall " << wall << " s"
               << "  solve its " << demo->last_solve().its << " E " << demo->last_solve().E_first

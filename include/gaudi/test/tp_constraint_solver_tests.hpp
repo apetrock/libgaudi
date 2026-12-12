@@ -348,6 +348,111 @@ GAUDI_TEST(sobolev_hard_projection_reduces_phi) {
   GAUDI_ASSERT(after < before);
 }
 
+GAUDI_TEST(sobolev_sparse_edge_length_matches_dense) {
+  auto make_perturbed = [](int n) {
+    auto R = asawa::rod::rod::create(constraint_ngon(n), true);
+    for (int i = 0; i < n; ++i) {
+      const real t =
+          real(2) * real(3.14159265358979323846) * real(i) / real(n);
+      R->x()[static_cast<size_t>(i)] +=
+          vec3(real(0.012) * std::cos(real(3) * t),
+               real(0.012) * std::sin(real(5) * t),
+               real(0.008) * std::sin(real(2) * t));
+    }
+    return R;
+  };
+
+  auto run_cfg = [&](duchamp::sobolev_constraint_type edge_type, int n,
+                     bool use_mg) {
+    duchamp::tangent_point_solver_config tcfg;
+    tcfg.hard_constraints = {{.type = edge_type},
+                             {.type = duchamp::sobolev_constraint_type::barycenter}};
+    auto R = asawa::rod::rod::create(constraint_ngon(n), true);
+    auto solver = duchamp::make_sobolev_constraint_solver(tcfg);
+    solver.init_rest(*R);
+    auto Rp = make_perturbed(n);
+    auto cfg = constraint_metric();
+    if (use_mg) {
+      cfg.num_v_cycles = 4;
+      cfg.max_levels = 10;
+      cfg.dense_cg_threshold = 32;
+      cfg.solver.iter = 12;
+    }
+    const real viol = solver.project_positions(*Rp, cfg, real(1));
+    return std::pair<asawa::rod::rod::ptr, real>(Rp, viol);
+  };
+
+  const auto [Rd, vd] =
+      run_cfg(duchamp::sobolev_constraint_type::edge_length, 64, false);
+  const auto [Rs, vs] =
+      run_cfg(duchamp::sobolev_constraint_type::edge_length_sparse, 64, false);
+  GAUDI_ASSERT(vd < duchamp::sobolev_constraint_solver::backproj_tol);
+  GAUDI_ASSERT(vs < duchamp::sobolev_constraint_solver::backproj_tol);
+  real max_diff = 0;
+  for (size_t i = 0; i < Rd->x().size(); ++i) {
+    max_diff = std::max(max_diff, (Rd->x()[i] - Rs->x()[i]).norm());
+  }
+  GAUDI_ASSERT(max_diff < real(1e-5));
+
+  const auto [Rb, vb] =
+      run_cfg(duchamp::sobolev_constraint_type::edge_length_sparse, 512, true);
+  GAUDI_ASSERT(std::isfinite(vb) &&
+               vb < duchamp::sobolev_constraint_solver::backproj_tol);
+  for (const vec3 &p : Rb->x())
+    GAUDI_ASSERT(p.allFinite());
+}
+
+GAUDI_TEST(sobolev_mg_coarse_conditioning_and_backproj_guard_test) {
+  constexpr int n = 256;
+  std::vector<vec3> pts(static_cast<size_t>(n));
+  for (int i = 0; i < n; ++i) {
+    const real phi =
+        real(2) * real(3.14159265358979323846) * real(i) / real(n);
+    const real theta = real(12) * phi;
+    const real rho = real(1.0) + real(0.06) * std::cos(theta);
+    pts[static_cast<size_t>(i)] =
+        vec3(rho * std::cos(phi), rho * std::sin(phi), real(0.06) * std::sin(theta));
+  }
+  auto R = asawa::rod::rod::create(pts, true);
+
+  duchamp::tangent_point_solver_config tcfg;
+  tcfg.hard_constraints = {
+      {.type = duchamp::sobolev_constraint_type::edge_length_sparse},
+      {.type = duchamp::sobolev_constraint_type::barycenter}};
+  auto solver = duchamp::make_sobolev_constraint_solver(tcfg);
+  solver.init_rest(*R);
+
+  for (int i = 0; i < n; ++i) {
+    const real t =
+        real(2) * real(3.14159265358979323846) * real(i) / real(n);
+    R->x()[static_cast<size_t>(i)] +=
+        vec3(real(0.008) * std::cos(real(7) * t),
+             real(0.008) * std::sin(real(9) * t),
+             real(0.005) * std::cos(real(5) * t));
+  }
+  const std::vector<vec3> x_pert = R->x();
+
+  auto cfg = constraint_metric();
+  cfg.l0 = real(0.001);
+  cfg.num_v_cycles = 4;
+  cfg.max_levels = 12;
+  cfg.dense_cg_threshold = 32;
+  cfg.solver.type = duchamp::sobolev_solver::cg;
+  cfg.solver.iter = 12;
+
+  const real viol = solver.project_positions(*R, cfg, real(1));
+  GAUDI_ASSERT(std::isfinite(viol));
+  GAUDI_ASSERT(viol < duchamp::sobolev_constraint_solver::backproj_tol);
+
+  real max_step = 0;
+  for (int i = 0; i < n; ++i) {
+    GAUDI_ASSERT(R->x()[static_cast<size_t>(i)].allFinite());
+    max_step =
+        std::max(max_step, (R->x()[static_cast<size_t>(i)] - x_pert[static_cast<size_t>(i)]).norm());
+  }
+  GAUDI_ASSERT(max_step < real(0.25));
+}
+
 } // namespace test
 } // namespace gaudi
 

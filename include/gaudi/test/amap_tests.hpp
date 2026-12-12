@@ -6,6 +6,7 @@
 
 #include "gaudi/asawa/shell/stencil_walker.hpp"
 #include "gaudi/hepworth/block/amap_gn.hpp"
+#include "gaudi/hepworth/block/conformal_shear.hpp"
 #include "gaudi/hepworth/block/edge_shape_goals.hpp"
 #include "gaudi/hepworth/block/shell_constraints.hpp"
 #include "gaudi/hepworth/block/solver.hpp"
@@ -14,7 +15,9 @@
 #include <Eigen/SparseCholesky>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <random>
+#include <utility>
 #include <vector>
 
 namespace gaudi {
@@ -220,6 +223,180 @@ GAUDI_TEST(zero_area_rows_shrink_area) {
   const real a1 = area_of(x);
   std::printf("  zero-area rows: area %.3f -> %.3f\n", a0, a1);
   GAUDI_EXPECT(a1 < 0.95 * a0);
+}
+
+GAUDI_TEST(cross_ratio_projection_holds_the_rest_value) {
+  using namespace amap_detail_t;
+  const std::array<vec3, 4> rest = {vec3(0, 0, 0), vec3(1, 0, 0.1), vec3(0.2, 0.8, 0), vec3(0.3, -0.7, 0.15)};
+  std::vector<vec3> x(rest.begin(), rest.end());
+  const real A0 = real(0.5) * (rest[1] - rest[0]).cross(rest[2] - rest[0]).norm();
+  const real A1 = real(0.5) * (rest[3] - rest[0]).cross(rest[1] - rest[0]).norm();
+  auto area_err = [&](const std::array<vec3, 4> &X) {
+    return std::abs(real(0.5) * (X[1] - X[0]).cross(X[2] - X[0]).norm() - A0) +
+           std::abs(real(0.5) * (X[3] - X[0]).cross(X[1] - X[0]).norm() - A1);
+  };
+  auto row = hb::cross_ratio_edge::create(std::vector<index_t>{0, 1, 2, 3}, x, real(1),
+                                          std::vector<hepworth::sim_block::ptr>{});
+  const real c0 = hb::cross_ratio_edge::ratio_of(rest);
+  std::array<vec3, 4> cur = rest;
+  cur[2] += vec3(0.05, -0.04, 0.02);
+  std::array<vec3, 4> out;
+  GAUDI_EXPECT(row->project_positions(cur, out));
+  std::printf("  cross ratio rest-area error %.3e\n", area_err(out));
+  GAUDI_EXPECT(area_err(out) < real(1e-8));
+  const real c_star = real(2) * c0;
+  auto soft = hb::cross_ratio_edge::create(std::vector<index_t>{0, 1, 2, 3}, x, real(0.2),
+                                            std::vector<hepworth::sim_block::ptr>{}, c_star);
+  auto held = hb::cross_ratio_edge::create(std::vector<index_t>{0, 1, 2, 3}, x, real(40),
+                                            std::vector<hepworth::sim_block::ptr>{}, c_star);
+  std::array<vec3, 4> out_s, out_h;
+  GAUDI_EXPECT(soft->project_positions(rest, out_s));
+  GAUDI_EXPECT(held->project_positions(rest, out_h));
+  const real start = std::abs(std::log(c0) - std::log(c_star));
+  const real e_soft = std::abs(std::log(hb::cross_ratio_edge::ratio_of(out_s)) - std::log(c_star));
+  const real e_held = std::abs(std::log(hb::cross_ratio_edge::ratio_of(out_h)) - std::log(c_star));
+  std::printf("  cross ratio c★=2 c0 |log c - log c★| start %.3e w=0.2 %.3e w=40 %.3e area %.3e\n", start,
+              e_soft, e_held, area_err(out_h));
+  GAUDI_EXPECT(area_err(out_h) < real(1e-8));
+  GAUDI_EXPECT(e_held < e_soft);
+  GAUDI_EXPECT(e_soft < start);
+}
+
+GAUDI_TEST(triangle_shear_projection_is_the_closest_rotation) {
+  using namespace amap_detail_t;
+  std::vector<vec3> x = {vec3(0, 0, 0), vec3(1, 0, 0), vec3(0.2, 0.9, 0)};
+  const real sigma = std::sqrt((real(1) + real(0.125)) / (real(1) - real(0.125)));
+  const vec3 axis(1, 0.3, 0);
+  auto bare = hb::triangle_shear::create(std::vector<index_t>{0, 1, 2}, x, axis, sigma, real(0),
+                                         std::vector<hepworth::sim_block::ptr>{});
+  auto held = hb::triangle_shear::create(std::vector<index_t>{0, 1, 2}, x, axis, sigma, real(40),
+                                         std::vector<hepworth::sim_block::ptr>{});
+  mat2 F;
+  F << 0.4, -0.7, 1.1, 0.2;
+  const mat2 Fb = bare->target_map(F);
+  const mat2 Fh = held->target_map(F);
+  auto ratio_of = [](const mat2 &M) {
+    Eigen::JacobiSVD<mat2> svd(M, Eigen::ComputeFullU | Eigen::ComputeFullV);
+    const vec2 sv = svd.singularValues();
+    return std::max(sv[0], sv[1]) / std::min(sv[0], sv[1]);
+  };
+  const real rb = ratio_of(Fb), rh = ratio_of(Fh);
+  std::printf("  triangle shear det %.3e %.3e ratio w=0 %.6f w=40 %.6f target %.6f\n", Fb.determinant(),
+              Fh.determinant(), rb, rh, sigma);
+  GAUDI_EXPECT(std::abs(Fb.determinant() - real(1)) < real(1e-8));
+  GAUDI_EXPECT(std::abs(Fh.determinant() - real(1)) < real(1e-8));
+  GAUDI_EXPECT(std::abs(rh - sigma) < std::abs(rb - sigma));
+}
+
+GAUDI_TEST(conformal_shear_rows_survive_the_solve) {
+  using namespace amap_detail_t;
+  std::vector<vec3> x;
+  tri_list tris;
+  torus(2.0, 0.7, 24, 12, x, tris);
+  std::vector<vec3> v(x.size(), vec3::Zero()), f = v, m(x.size(), vec3::Constant(1e-2));
+  auto pos = hepworth::vec3_block::create(m, x, v, f);
+  std::vector<hepworth::sim_block::ptr> blocks{pos};
+  std::map<std::pair<int, int>, std::vector<int>> wings;
+  for (const auto &tr : tris) {
+    const int opp[3] = {tr[2], tr[0], tr[1]};
+    for (int e = 0; e < 3; ++e) {
+      const int a = tr[e], b = tr[(e + 1) % 3];
+      wings[{std::min(a, b), std::max(a, b)}].push_back(opp[e]);
+    }
+  }
+  std::vector<hepworth::projection_constraint::ptr> cs;
+  std::vector<hb::cross_ratio_edge::ptr> ratios;
+  for (const auto &w : wings) {
+    if (w.second.size() != 2)
+      continue;
+    auto row = hb::cross_ratio_edge::create(
+        std::vector<index_t>{w.first.first, w.first.second, w.second[0], w.second[1]}, x, real(0.1), blocks);
+    ratios.push_back(row);
+    cs.push_back(row);
+  }
+  const real sigma = std::sqrt((real(1) + real(0.125)) / (real(1) - real(0.125)));
+  for (const auto &tr : tris) {
+    const std::vector<index_t> ids{tr[0], tr[1], tr[2]};
+    cs.push_back(hb::triangle_shear::create(ids, x, vec3(1, 0, 0), sigma, real(0.1), blocks));
+    cs.push_back(hb::triangle_conformal::create(ids, x, real(0.1), blocks));
+  }
+  hb::projection_solver solver;
+  solver.set_constraints(cs);
+  for (int k = 0; k < 3; ++k) {
+    for (vec3 &vv : v)
+      vv.setZero();
+    solver.step(blocks, real(0.1), real(1), 2);
+  }
+  bool finite = true;
+  for (const vec3 &p : x)
+    finite = finite && p.allFinite();
+  std::printf("  conformal shear solve: finite %d\n", finite ? 1 : 0);
+  GAUDI_EXPECT(finite);
+  // The three rows compete, so the cross ratio need not fall. Alone, it does.
+  x[0] += vec3(0.05, -0.02, 0.01);
+  std::vector<hepworth::projection_constraint::ptr> only(ratios.begin(), ratios.end());
+  vecX qp;
+  pos->map_to_x(qp);
+  real rp = 0;
+  for (const auto &row : ratios)
+    rp += row->residual_sq(qp);
+  hb::projection_solver alone;
+  alone.set_constraints(only);
+  for (int k = 0; k < 3; ++k) {
+    for (vec3 &vv : v)
+      vv.setZero();
+    alone.step(blocks, real(0.1), real(1), 2);
+  }
+  vecX q2;
+  pos->map_to_x(q2);
+  real r2 = 0;
+  for (const auto &row : ratios)
+    r2 += row->residual_sq(q2);
+  std::printf("  cross ratio alone: %.6e -> %.6e\n", rp, r2);
+  GAUDI_EXPECT(rp > real(1e-8));
+  GAUDI_EXPECT(r2 < rp);
+}
+
+GAUDI_TEST(projection_dual_lets_a_light_area_fall) {
+  using namespace amap_detail_t;
+  // Squashed start. Heavy edges and a light area row both want the fat
+  // triangle, so the area miss falls across iterates while the dual is on.
+  const std::vector<vec3> fat = {vec3(0, 0, 0), vec3(1, 0, 0), vec3(0.2, 0.8, 0)};
+  const std::vector<vec3> squashed = {vec3(0, 0, 0), vec3(1, 0, 0), vec3(0.92, 0.02, 0)};
+  const real want = real(0.5) * (fat[1] - fat[0]).cross(fat[2] - fat[0]).norm();
+  auto miss_of = [&](const std::vector<vec3> &p) {
+    return std::abs(real(0.5) * (p[1] - p[0]).cross(p[2] - p[0]).norm() - want);
+  };
+  auto run = [&](int its) {
+    std::vector<vec3> x = squashed;
+    std::vector<vec3> v(x.size(), vec3::Zero()), f = v, m(x.size(), vec3::Constant(1e-3));
+    auto pos = hepworth::vec3_block::create(m, x, v, f);
+    std::vector<hepworth::sim_block::ptr> blocks{pos};
+    const std::vector<index_t> ids{0, 1, 2};
+    std::vector<hepworth::projection_constraint::ptr> cs;
+    cs.push_back(hb::area::create(ids, fat, real(1), real(1), real(0.2), blocks));
+    for (int e = 0; e < 3; ++e) {
+      const int a = e, b = (e + 1) % 3;
+      const real L = (fat[static_cast<size_t>(b)] - fat[static_cast<size_t>(a)]).norm();
+      auto edge = hb::edge_strain::create(std::vector<index_t>{a, b}, x, real(2), blocks);
+      edge->set_goal_length(L);
+      cs.push_back(edge);
+    }
+    hb::projection_solver solver;
+    solver.projection_duals = true;
+    solver.set_constraints(cs);
+    solver.step(blocks, real(0.1), real(1), its);
+    return std::pair<real, real>{miss_of(x), solver.last_dual_norm};
+  };
+  const real e0 = miss_of(squashed);
+  const std::pair<real, real> early = run(2);
+  const std::pair<real, real> late = run(16);
+  std::printf("  dual area miss start %.6e after 2 %.6e after 16 %.6e |u| %.3e\n", e0, early.first, late.first,
+              late.second);
+  GAUDI_EXPECT(e0 > real(1e-2));
+  GAUDI_EXPECT(late.first < early.first);
+  GAUDI_EXPECT(early.first < e0);
+  GAUDI_EXPECT(late.second > real(0));
 }
 
 } // namespace test

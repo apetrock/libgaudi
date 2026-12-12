@@ -1,6 +1,8 @@
 # Build directories
 js/wasm/build/
 build/
+build_*/
+build-*/
 out/
 dist/
 

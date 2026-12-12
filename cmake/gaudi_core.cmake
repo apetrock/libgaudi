@@ -26,13 +26,24 @@ add_library(gaudi::core ALIAS gaudi_core)
 
 target_include_directories(gaudi_core INTERFACE
     "${LIBGAUDI_ROOT}/include"
+    "${LIBGAUDI_ROOT}/scripts/sympy/generated"
+)
+target_include_directories(gaudi_core SYSTEM INTERFACE
     "${LIBGAUDI_ROOT}/ext"
     "${LIBGAUDI_ROOT}/ext/eigen"
     "${LIBGAUDI_ROOT}/ext/spectra/include"
-    "${LIBGAUDI_ROOT}/scripts/sympy/generated"
+    "${LIBGAUDI_ROOT}/ext/LBFGSpp/include"
 )
 
 target_compile_features(gaudi_core INTERFACE cxx_std_20)
+
+if(GAUDI_WARNINGS_AS_ERRORS)
+    if(MSVC)
+        target_compile_options(gaudi_core INTERFACE /WX)
+    else()
+        target_compile_options(gaudi_core INTERFACE -Werror)
+    endif()
+endif()
 
 target_compile_definitions(gaudi_core INTERFACE
     GAUDI_REPO_ROOT="${LIBGAUDI_ROOT}"

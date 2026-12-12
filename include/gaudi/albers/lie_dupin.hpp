@@ -1,6 +1,7 @@
 #ifndef GAUDI_ALBERS_LIE_DUPIN_HPP
 #define GAUDI_ALBERS_LIE_DUPIN_HPP
 
+#include "gaudi/albers/curve_components.hpp"
 #include "gaudi/albers/lie_sphere.hpp"
 
 #include <Eigen/Eigenvalues>
@@ -212,6 +213,41 @@ inline lie_dupin_curvature_pair lie_dupin_curvatures(const lie_dupin &d,
   return out;
 }
 
+/// Full 2x2 Darboux shape operator S in the tangent basis (T, b) of the
+/// Dupin cyclide `d` at contact element `(p, n)` (T, b need not align with
+/// the principal curvature lines; S(0,1) recovers geodesic torsion tau_g).
+inline mat2 lie_dupin_shape_operator(const lie_dupin &d, const vec3 &p,
+                                     const vec3 &n, const vec3 &T,
+                                     const vec3 &b) {
+  const auto kp = lie_dupin_curvatures(d, p, n);
+  const real ku = std::isfinite(kp.k_u) ? kp.k_u : real(0);
+  const real kv = std::isfinite(kp.k_v) ? kp.k_v : real(0);
+  auto dP = [&](const vec3 &v) -> vec6 {
+    vec6 dv = vec6::Zero();
+    const real xv = p.dot(v);
+    dv[0] = xv;
+    dv[1] = -xv;
+    dv[2] = v[0];
+    dv[3] = v[1];
+    dv[4] = v[2];
+    return dv;
+  };
+  Eigen::Matrix<real, 6, 2> D;
+  D.col(0) = dP(T);
+  D.col(1) = dP(b);
+  mat2 Q = D.transpose() * lie_metric() * d.sigma * D;
+  Q = real(0.5) * (Q + Q.transpose());
+  Eigen::SelfAdjointEigenSolver<mat2> es(Q);
+  if (es.info() != Eigen::Success)
+    return mat2::Zero();
+  // U (+1 eigenspace of D^T eta sigma D) pairs with k_v; U^perp (-1) with k_u.
+  const vec2 e_minus = es.eigenvectors().col(0);
+  const vec2 e_plus = es.eigenvectors().col(1);
+  mat2 S = kv * (e_plus * e_plus.transpose()) +
+           ku * (e_minus * e_minus.transpose());
+  return real(0.5) * (S + S.transpose());
+}
+
 /// The nearest cyclide coordinate to an approximate one: symmetrize under eta,
 /// then take the matrix sign by Newton's iteration `X <- (X + X^-1) / 2`,
 /// which keeps eta-self-adjointness and converges quadratically. The analogue
@@ -413,6 +449,186 @@ inline lie_dupin lie_dupin_correct(const lie_dupin &start,
     d = lie_dupin_normalize(c * d.sigma * lie_inverse(c));
   }
   return d;
+}
+
+/// Fit per-vertex 2x2 Darboux shape operators S = [[kn, tau_g], [tau_g, kp]]
+/// in the (T, b) frame along closed component loops by blending local
+/// geodesic-strip `lie_dupin_fit` solutions (recovering rotated principal
+/// axes on cylinders/toroids/cyclides) with finite-difference Darboux
+/// geodesic torsion `tau_g = -n_in' . b` and minimal/tension completion.
+inline void lie_dupin_fit_darboux_strip(
+    const std::vector<vec3> &pts, const std::vector<vec3> &T,
+    const std::vector<vec3> &n_in, const std::vector<vec3> &b,
+    const std::vector<real> &edge_w, int n0, real r_rms, real k_cap,
+    real tension, bool fit_dupin, std::vector<mat2> &out_S,
+    std::vector<real> *out_conf = nullptr,
+    real strip_loc_frac = real(0.18), real strip_wide_frac = real(0.42),
+    const curve_components *comps_in = nullptr) {
+  const size_t n = pts.size();
+  out_S.assign(n, mat2::Zero());
+  if (out_conf)
+    out_conf->assign(n, real(0));
+  if (n < 4 || T.size() != n || n_in.size() != n || b.size() != n ||
+      edge_w.size() != n)
+    return;
+
+  struct comp_range {
+    int c0 = 0;
+    int c1 = 0;
+  };
+  const curve_components cc =
+      curve_components::resolve(static_cast<int>(n), n0, comps_in);
+  std::vector<comp_range> comps;
+  comps.reserve(static_cast<size_t>(cc.count()));
+  for (int c = 0; c < cc.count(); ++c) {
+    const auto r = cc.range(c, static_cast<int>(n));
+    comps.push_back({r.first, r.second});
+  }
+
+  std::vector<int> prv(n), nxt(n);
+  std::vector<real> w_seg(n, real(0));
+  real avg_w = 0;
+  for (const auto &comp : comps) {
+    const int mc = comp.c1 - comp.c0;
+    if (mc <= 0)
+      continue;
+    for (int k = 0; k < mc; ++k) {
+      const int ic = comp.c0 + k;
+      const int ip = comp.c0 + (k + mc - 1) % mc;
+      const int in = comp.c0 + (k + 1) % mc;
+      prv[static_cast<size_t>(ic)] = ip;
+      nxt[static_cast<size_t>(ic)] = in;
+      const real ws = real(0.5) * (edge_w[static_cast<size_t>(ip)] +
+                                   edge_w[static_cast<size_t>(ic)]);
+      w_seg[static_cast<size_t>(ic)] = ws;
+      avg_w += ws;
+    }
+  }
+  avg_w /= std::max<size_t>(1, n);
+
+  std::vector<mat2> S_fit_vec(n, mat2::Zero());
+  std::vector<real> fit_conf(n, real(0));
+  if (fit_dupin && n >= 8) {
+    for (const auto &comp : comps) {
+      const int mc = comp.c1 - comp.c0;
+      if (mc < 8)
+        continue;
+      real c_len = 0;
+      for (int k = comp.c0; k < comp.c1; ++k)
+        c_len += edge_w[static_cast<size_t>(k)];
+      c_len = std::max(c_len, real(1e-6));
+      const real h_loc = std::clamp(
+          std::max(strip_loc_frac, real(0.01)) * std::max(r_rms, real(1e-3)),
+          real(4.0) * std::max(avg_w, real(1e-4)), real(0.12) * c_len);
+      const real h_wide = std::clamp(
+          std::max(strip_wide_frac, real(0.02)) * std::max(r_rms, real(1e-3)),
+          real(6.0) * std::max(avg_w, real(1e-4)), real(0.24) * c_len);
+      const std::array<int, 2> hops_list = {
+          std::clamp(static_cast<int>(
+                         std::ceil(h_loc / std::max(avg_w, real(1e-5)))),
+                     4, std::max(4, mc / 4)),
+          std::clamp(static_cast<int>(
+                         std::ceil(h_wide / std::max(avg_w, real(1e-5)))),
+                     4, std::max(4, mc / 3)),
+      };
+      const int n_anc = std::min(mc, 96);
+      std::vector<int> anc_off(static_cast<size_t>(n_anc));
+      for (int a = 0; a < n_anc; ++a)
+        anc_off[static_cast<size_t>(a)] = (a * mc) / n_anc;
+
+      std::vector<mat2> anc_S(static_cast<size_t>(n_anc), mat2::Zero());
+      std::vector<real> anc_conf(static_cast<size_t>(n_anc), real(0));
+
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 4) if (n_anc > 16)
+#endif
+      for (int a = 0; a < n_anc; ++a) {
+        const int ka = anc_off[static_cast<size_t>(a)];
+        const size_t ia = static_cast<size_t>(comp.c0 + ka);
+        real best_conf = real(0);
+        mat2 best_S = mat2::Zero();
+        for (int s_idx = 0; s_idx < 2; ++s_idx) {
+          const int h_hops = hops_list[static_cast<size_t>(s_idx)];
+          if (s_idx == 1 && h_hops == hops_list[0])
+            continue;
+          const int hop_step = std::max(1, (2 * h_hops) / 18);
+          lie_dupin_fit fit;
+          for (int dh = -h_hops; dh <= h_hops; dh += hop_step) {
+            const int kj = ((ka + dh) % mc + mc) % mc;
+            const size_t j = static_cast<size_t>(comp.c0 + kj);
+            fit.accumulate(std::max(w_seg[j], real(1e-6)), pts[j], n_in[j]);
+          }
+          const auto res = fit.solve(real(0.05));
+          if (res.gap < real(0.05) &&
+              lie_dupin_defect(res.cyclide) < real(1e-4)) {
+            mat2 Sa = lie_dupin_shape_operator(res.cyclide, pts[ia], n_in[ia],
+                                               T[ia], b[ia]);
+            if (Sa.array().isFinite().all()) {
+              Eigen::SelfAdjointEigenSolver<mat2> es_loc(Sa);
+              if (es_loc.info() == Eigen::Success) {
+                vec2 ev = es_loc.eigenvalues().cwiseMax(-k_cap).cwiseMin(k_cap);
+                Sa = es_loc.eigenvectors() * ev.asDiagonal() *
+                     es_loc.eigenvectors().transpose();
+                const real conf = std::clamp(
+                    real(1) - res.gap / real(0.025), real(0), real(1));
+                if (conf > best_conf || best_conf == real(0)) {
+                  best_conf = conf;
+                  best_S = real(0.5) * (Sa + Sa.transpose());
+                }
+              }
+            }
+          }
+        }
+        anc_S[static_cast<size_t>(a)] = best_S;
+        anc_conf[static_cast<size_t>(a)] = best_conf;
+      }
+
+      for (int a = 0; a < n_anc; ++a) {
+        const int a_next = (a + 1) % n_anc;
+        const int k0 = anc_off[static_cast<size_t>(a)];
+        const int span =
+            (a_next > 0) ? (anc_off[static_cast<size_t>(a_next)] - k0)
+                         : (mc - k0);
+        for (int d = 0; d < span; ++d) {
+          const real t = (span > 0) ? (real(d) / real(span)) : real(0);
+          const size_t dst = static_cast<size_t>(comp.c0 + k0 + d);
+          S_fit_vec[dst] =
+              (real(1) - t) * anc_S[static_cast<size_t>(a)] +
+              t * anc_S[static_cast<size_t>(a_next)];
+          fit_conf[dst] =
+              (real(1) - t) * anc_conf[static_cast<size_t>(a)] +
+              t * anc_conf[static_cast<size_t>(a_next)];
+        }
+      }
+    }
+  }
+
+  for (size_t i = 0; i < n; ++i) {
+    const size_t ip = static_cast<size_t>(prv[i]);
+    const size_t in = static_cast<size_t>(nxt[i]);
+    const size_t ipp = static_cast<size_t>(prv[ip]);
+    const size_t inn = static_cast<size_t>(nxt[in]);
+    const real ds1 = std::max(edge_w[ip] + edge_w[i], real(1e-12));
+    const real ds2 =
+        std::max(edge_w[ipp] + edge_w[ip] + edge_w[i] + edge_w[in], real(1e-12));
+    const vec3 k_vec = real(0.6) * ((T[in] - T[ip]) / ds1) +
+                       real(0.4) * ((T[inn] - T[ipp]) / ds2);
+    const real kn_fd = std::clamp(k_vec.dot(n_in[i]), -k_cap, k_cap);
+    const vec3 dn_ds = real(0.6) * ((n_in[in] - n_in[ip]) / ds1) +
+                       real(0.4) * ((n_in[inn] - n_in[ipp]) / ds2);
+    const real tg_fd = std::clamp(-(dn_ds.dot(b[i])), -k_cap, k_cap);
+    const real kp_sad = std::clamp(
+        -kn_fd / (real(1) + std::max(tension, real(0))), -k_cap, k_cap);
+
+    mat2 S_sad;
+    S_sad << kn_fd, tg_fd, tg_fd, kp_sad;
+    const real wf = fit_dupin ? fit_conf[i] : real(0);
+    mat2 S_loc = wf * S_fit_vec[i] + (real(1) - wf) * S_sad;
+    S_loc = real(0.5) * (S_loc + S_loc.transpose());
+    out_S[i] = S_loc;
+    if (out_conf)
+      (*out_conf)[i] = wf;
+  }
 }
 
 } // namespace albers

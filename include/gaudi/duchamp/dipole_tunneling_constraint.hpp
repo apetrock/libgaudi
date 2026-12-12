@@ -79,7 +79,7 @@ public:
     _rest_initialized = true;
   }
 
-  virtual std::string name() { return "dipole_weld"; }
+  virtual std::string name() override { return "dipole_weld"; }
 
   static real segment_s(const vec3 &pm, const vec3 &r0, const vec3 &r1) {
     const vec3 dr = r1 - r0;
@@ -88,7 +88,7 @@ public:
     return va::clamp(s, 0.0, 1.0);
   }
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
     const vec3 pm = _blocks[0]->get_vec3(_ids[0], q);
     const vec3 r0 = _blocks[1]->get_vec3(_ids[1], q);
     const vec3 r1 = _blocks[1]->get_vec3(_ids[2], q);
@@ -120,7 +120,7 @@ public:
     p.block(_id0 + 3, 0, 3, 1) = _wr * (r1 - a1 * dX) - _wm * pm;
   }
 
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     const index_t im = _blocks[0]->get_offset_idx(_ids[0]);
     const index_t ir0 = _blocks[1]->get_offset_idx(_ids[1]);
@@ -196,7 +196,7 @@ public:
     _rest_initialized = true;
   }
 
-  virtual std::string name() { return "triangle_dipole_tunneling"; }
+  virtual std::string name() override { return "triangle_dipole_tunneling"; }
 
   vec3 calc_proj_N(const vecX &q) const {
     const vec3 q0 = _blocks[0]->get_vec3(_ids[0], q);
@@ -235,7 +235,7 @@ public:
     return is_finite_vec(out) && out.squaredNorm() > k_dipole_eps2 ? out : _N0;
   }
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
     const vec3 Np = calc_proj_N(q);
     if (!(_N0.squaredNorm() > k_dipole_eps2) ||
         !(Np.squaredNorm() > k_dipole_eps2)) {
@@ -248,7 +248,7 @@ public:
     p.block(_id0 + 3, 0, 3, 1) = _w * (qN * _d1);
   }
 
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     const index_t i0 = _blocks[0]->get_offset_idx(_ids[0]);
     const index_t i1 = _blocks[0]->get_offset_idx(_ids[1]);

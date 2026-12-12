@@ -6,50 +6,159 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
+#include "gaudi/albers/knot_lightfield_mc.hpp"
 #include "gaudi/asawa/rod/dynamic.hpp"
 #include "gaudi/asawa/rod/rod.hpp"
 #include "gaudi/common.h"
 #include "gaudi/duchamp/braid_planar_rod.hpp"
 #include "gaudi/duchamp/demo_log.hpp"
 #include "gaudi/duchamp/braid_sphere_rod.hpp"
+#include "gaudi/duchamp/braid_wrap_tween.hpp"
 #include "gaudi/duchamp/demo_snapshots.hpp"
 #include "gaudi/duchamp/demo_trait.hpp"
 #include "gaudi/duchamp/modules/ccd_step.hpp"
+#include "gaudi/duchamp/modules/rod_edge_ccd.hpp"
 #include "gaudi/duchamp/modules/rod_forces.hpp"
 #include "gaudi/duchamp/modules/tp_energies.hpp"
 #include "gaudi/duchamp/modules/tp_line_search.hpp"
+#include "gaudi/hepworth/block/solver_composition.hpp"
 #include "gaudi/hepworth/blocks/rod_position_block.hpp"
 #include "gaudi/hepworth/blocks/rod_quaternion_block.hpp"
 #include "gaudi/hepworth/blocks/rod_velocity_block.hpp"
 #include "gaudi/hepworth/constraints/bundles.hpp"
-#include "gaudi/hepworth/nodes/block_solver_node.hpp"
 #include "gaudi/hepworth/nodes/solver_builder.hpp"
 #include "gaudi/windychien/braid.hpp"
 #include "gaudi/windychien/catalog.hpp"
-#include "liblombardi/graph_context.hpp"
 
 namespace gaudi {
 namespace duchamp {
+
+struct braid_floor_grid_config {
+  bool enable = true;
+  real scale = 1.45;       ///< circular grid radius relative to initial 3D braid XY radius
+  real spacing = 0.25;     ///< grid spacing in world units
+  real line_width = 0.008; ///< ribbon width for floor grid lines
+  real alpha = 0.34;       ///< peak alpha at grid center
+  vec3 color = vec3(0.65, 0.72, 0.80);
+};
+
+struct braid_remesh_config {
+  real target_len = 0.0;    ///< >0: explicit remesh target edge length _Cc (decoupled from rod_radius); <=0: target_scale * init lavg
+  real target_scale = 2.0;  ///< multiplier on initial rod lavg when target_len <= 0
+  real split_ratio = 2.0;   ///< split threshold _Cs = split_ratio * _Cc
+  real bridge_ratio = 0.25; ///< bridge threshold _Cm = bridge_ratio * _Cc
+};
+
+inline const albers::dupin_local_fit_config k_braid_base_local_fit{
+    .shape = albers::dupin_local_fit_shape::torus,        // quadric, torus, lie_dipole
+    .coverage = albers::dupin_local_coverage::ellipsoid,  // along_strand, ball, ellipsoid
+    .kernel = {.type = numeric::radial_kernel::gaussian,
+               .sigma_frac = 0.80,
+               .power = 2.0},
+    .seg_reach = 32.0,     // >0: reach in l_ref (ref_seg_len or loop-avg); <=0: strand_arc_frac*r_rms
+    .ref_seg_len = 0.0,    // auto-populated from remesher _Cc in demo ctor
+    .strand_arc_frac = 3.5,
+    .min_seg_scale = 8.0,  // lower reach floor in l_ref
+    .max_comp_frac = 0.45, // upper reach cap fraction of loop perimeter
+    .max_samples = 64,
+    .grad_smooth_w = 0.80,
+    .shape_smooth_w = 0.80,
+    .ball =
+        {
+            .radius_mode = albers::dupin_ball_radius_mode::global_curv, // fixed_seg, nonlocal_dist, global_curv
+            .radius_scale = 2.2,     // multiplier on R_glob (or d_nonlocal) for radial R_perp
+            .axial_aspect = 2.5,     // ellipsoid R_parallel / R_perp along smoothed spine axis (1.0 = isotropic ball)
+            .spine_smooth_segs = 10.0,
+            .linking_w = 0.0,        // >0: soft Gauss-linking weight |(T_i×T_j)·d̂| favoring co-braided strands
+        },
+    .quadric =
+        {
+            .fit_spatial = true,
+            .fit_darboux_strip = true,
+            .strand_half_hops = 0,
+            .strip_loc_frac = 0.18,
+            .strip_wide_frac = 0.80,
+        },
+    .torus =
+        {
+            .max_iters = 8,
+            .tangent_w = 0.5,
+            .irls_huber_frac = 0.35,
+            .min_poloidal_rad = 1.2,    // along_strand guard: min unwrapped poloidal winding (rad)
+            .min_poloidal_spread = 0.18, // ball/ellipsoid guard: min circular spread 1 - |mean(e^{iθ})|
+            .min_spine_r_ratio = 0.5,
+            .max_aspect_kr = 0.85,
+            .min_r_seg_scale = 1.0,
+            .max_rel_rms = 0.24,
+            .multi_scale = true,
+            .quadric_fallback = false,
+        },
+    .lie_dipole =
+        {
+            .p = 3.5,
+            .skip_hops = 4,
+            .eps_frac = 0.25,
+            .min_coherence = 0.15,
+            .bh_eps = 0.25,
+        },
+};
 
 struct braid_planar_demo_config {
   //windychien::knot_spec knot{.name = "K11a359"};
   //windychien::knot_spec knot{.name = "T15_14"};
   //windychien::knot_spec knot{.name = "10_137"};
   //windychien::knot_spec knot{.name = "K15a41275"};
-  //windychien::knot_spec knot{.name = "K11n170"};
-  //windychien::knot_spec knot{.name = "K11n101"};
-  //windychien::knot_spec knot{.name = "K11n19"};
-
   //windychien::knot_spec knot{.name = "K11a359"};
-  windychien::knot_spec knot{.name = "K11n42"};
-  //windychien::knot_spec knot{.name = "random", .strands = 3, .frames = 97};
+  //windychien::knot_spec knot{.name = "K11n19"};
+  //windychien::knot_spec knot{.name = "K11n42"};
+  //windychien::knot_spec knot{.name = "K11n101"};
+  //windychien::knot_spec knot{.name = "K11n170"};
+  //windychien::knot_spec knot{.name = "4_1"};
+  //windychien::knot_spec knot{.name = "10_1"}; // 8-twist knot (n=8 half-twists)
+  
+  //windychien::knot_spec knot{.name = "bowline_6_3"}; // closed bowline, OVER bottom rim (= 6_3)
+  //windychien::knot_spec knot{.name = "bowline"}; // closed bowline, through loop UNDER bottom rim (= 8_20)
+
+
+  windychien::knot_spec knot{.name = "random", .strands = 6, .frames = 500};
+  //windychien::knot_spec knot{.name = "torus", .strands = 5, .frames = 7};
+  //windychien::knot_spec knot{.name = "rational", .strands = 17, .frames = 2}; // 17/2 (= 10_1)
+  //windychien::knot_spec knot{.name = "pretzel", .twists = {3, -3, 2}}; // (= 8_20)
+  //windychien::knot_spec knot{.name = "pretzel", .twists = {4, -6, 7}};
+  //windychien::knot_spec knot{.name = "pretzel", .twists = {-2, 7, -5, 11}};
+  //windychien::knot_spec knot{.name = "pretzel", .twists = {-3, -2, 5, 13, 1, -8, -11}};
+  
 
   //windychien::knot_spec knot{.name = "plain_weave", .strands = 10, .frames = 25};
   vec3 rod_color = vec3(0.95, 0.55, 0.15);
   vec3 planar_color = vec3(0.35, 0.75, 1.0);
   real rod_radius = 0.015;
-  bool show_planar_graph = true;
+  braid_remesh_config remesh{
+      .target_len = 0.0,
+      .target_scale = 2.0,
+      .split_ratio = 2.0,
+      .bridge_ratio = 0.25,
+  };
+  bool show_planar_graph = false;
+  braid_floor_grid_config floor_grid{
+      .enable = true,
+      .scale = 1.45,
+      .spacing = 0.25,
+      .line_width = 0.008,
+      .alpha = 0.34,
+      .color = vec3(0.65, 0.72, 0.80),
+  };
+  braid_wrap_config wrap{
+      .frames = 120,
+      .hold_start_frames = 15,
+      .hold_end_frames = 10,
+      .style = braid_wrap_style::strip_then_mobius,
+      .ease = braid_wrap_ease::min_jerk,
+      .show_lightfield_during_wrap = false,
+      .lightfield_fade_frames = 24,
+  };
 
   /// Hepworth stretch. 0 while the Sobolev saddle holds edge length.
   real edge_stretch_w = 0.0;
@@ -57,13 +166,16 @@ struct braid_planar_demo_config {
   real straight_w = 1.0;
   real smooth_w = 1.0e-4;
   real min_kink_w = 0.0e-3;
-  real collision_w = 1.0;
+  /// Hepworth collision penalty. 0 while exact swept edge-edge CCD + Sobolev contact nullspace handles contact.
+  real collision_w = 0.0;
   real dt = 0.5;
   real damping = 0.05;
   int iterations = 20;
 
   tangent_point_solver_config tp{
-      .type = {tangent_point_type::sobolev},
+      //.type = {tangent_point_type::sobolev}, // Paper TP baseline (A/B compare)
+      //.type = {tangent_point_type::cyclide}, // Dual-polarity Lie cyclide + Ribbon Tensor MG
+      .type = {tangent_point_type::conformal}, // Unified single-object conformal Lie/quaternion energy + derived Sobolev MG
       //.type = {tangent_point_type::cauchy, tangent_point_type::sobolev},
       //.type = {tangent_point_type::cauchy, tangent_point_type::harmonic},
 
@@ -76,7 +188,6 @@ struct braid_planar_demo_config {
                   .p1 = 1.7,
                   .alpha_B = 1.0,
                   .alpha_0 = 1.0,
-                  .num_v_cycles = 4,
                   #if 1
                   .solver = {.type = sobolev_solver::cg,
                              .iter = 12},
@@ -86,6 +197,7 @@ struct braid_planar_demo_config {
                              .chebyshev_lower = 0.3},
                   #endif
                   .dense_cg_threshold = 32,
+                  .num_v_cycles = 4,
                   .max_levels = 12,
                   .bh_eps = 0.25,
                   .cone_eps = 0.25,
@@ -95,6 +207,86 @@ struct braid_planar_demo_config {
                   .vortex_p = 3,
                   .vortex_q = 1},
       .harmonic = {.w = 1.0, .l0 = 0.1, .l1 = 24.0, .p0 = 6.0, .p1 = 2.0},
+      .cyclide =
+          {
+              .w = 1.0,
+              .w_bar = 1.0,
+              .w_ss = 0.05,
+              .p = 3.0,
+              .eps = 1e-6,
+              .eps_ss = 0.25,
+              .skip_adjacent = 1,
+              .bh_eps = 0.25,
+              .use_dual_binormal = true,
+              .kappa_mode = cyclide_kappa_mode::conformal_proj, // zero, conformal_proj, best_fit
+              .kappa_max = 25.0,
+              .seifert_core_a = 0.08,
+              .use_sobolev_mg = true,
+              .use_tensor_mg = true,
+              .use_derived_sobolev = true, // true: Gauss-Newton E_bar+E_ss pair kernels + Biot-Savart/rot M_edge
+              .mg_normal_stiffness = 1.7,
+              .mg_shape_stiffness = 0.2,
+              .mg_rot_stiffness = 0.15,
+              .mg_biotsavart_stiffness = 0.15,
+              .mg_cyclide_kernel_w = 0.35,
+              .tensor_field_mode = ribbon_field_mode::darboux_biharmonic, // frame_axis, darboux_sheet, darboux_biharmonic (used when use_tensor_mg/use_derived_sobolev = true)
+              .field_shepard_p = 3.0,
+              .field_core_eps = 0.05,
+              .local_fit = extend_config(
+                  k_braid_base_local_fit,
+                  [](auto &c) {
+                    c.seg_reach = 32.0;
+                    c.grad_smooth_w = 2.0;
+                    c.shape_smooth_w = 2.0;
+                  }),
+              .probes =
+                  {
+                      //.farfield_shape = albers::dupin_farfield_shape::auto_fit,
+                      .farfield_shape = albers::dupin_farfield_shape::mobius_inversion,
+                      //.farfield_shape = albers::dupin_farfield_shape::rolling,
+                      .farfield_v = 0.0,      // >0: engage far-field + groove probe closure in physics solve
+                      .farfield_r_scale = 1.5,
+                      .farfield_slope = 0.35,
+                      .farfield_sites = 48,
+                      .groove_max_sites = 64,
+                      .groove_clear_frac = 0.46,
+                      .groove_curv_scale = 0.85,
+                      .groove_min_rms_frac = 0.015,
+                      .groove_min_seg_scale = 0.6,
+                  },
+              .willmore =
+                  {
+                      .decoupled_slope = true,   // Monopole f(x_i)=0 + pure slope dipole ∂_n f=-1: relaxes {f*=0} to "what should be" without position leakage or gradient collapse
+                      .curve_compliance = 1.0,   // Position relaxation λ*r_rms on f(x_i)=0 (0=hug curve, 0.5..4.0=relaxed global Dupin/Willmore sheet)
+                      .slope_compliance = 0.0,  // Firm normal-slope dipole compliance λ_s/r_rms (keeps ||∇f*|| ~ 1 and tubes alive)
+                      .off_curve_scale = 0.35,   // Used only when decoupled_slope=false
+                      .hull_compliance = 0.25,   // Soft outer hull compliance when probes.farfield_v>0 or floor active
+                      .surf_energy_w = 4000.0,   // Envelope-Theorem pull E_surf=(w/2r_rms^2)Σ w_i f*(x_i)^2 toward relaxed {f*=0}
+                      .ball_normal_w = 0.0,      // Gauss-Newton metric term w*||∇f*||^2 (n_e n_e^T) on M_edge
+                      .curvature_flow_w = 0.0,   // Tangential Willmore flow w_i ∇_(T,B)(r_rms^2(H^2-K)) along {f*=0}
+                      .normal_inflate_w = 0.0 ,   // Outward normal Willmore tube-inflation pressure 2H(H^2-K) fighting collapse
+                  },
+          },
+      .conformal =
+          {
+              .mode = albers::conformal_energy_mode::quat_mobius, // lie_gram_full, lie_gram_k, lie_gram_0, quat_mobius, quat_darboux, custom
+              .w = 1.0,
+              .p = 2.5,
+              .eps = 1e-4,
+              .skip_adjacent = 2,
+              .bh_eps = 0.25,
+              .cone_eps = 0.25,
+              .w_mobius = 1.0,
+              .w_tp = 0.0,
+              .w_sphere = 1.0,
+              .w_plucker = 1.0,
+              .use_osculating_kappa = true,
+              .use_sobolev_mg = true,
+              .use_derived_sobolev = true,
+              .mg_normal_stiffness = 1.25,
+              .mg_curv_stiffness = 0.25,
+              .mg_kernel_w = 0.5,
+          },
       .line_search = {.trust_frac_lavg = 1.0,
                       .shrink = 0.5,
                       .max_backtracks = 32,
@@ -106,23 +298,159 @@ struct braid_planar_demo_config {
                                .gate_frac = 0.1,
                                .use_envelope = true,
                                .chain_skip_hops = 8}},
-      .hard_constraints = {{.type = sobolev_constraint_type::edge_length},
-                           {.type = sobolev_constraint_type::barycenter}},
-      .proj_constraints = { /*{.type = sobolev_constraint_type::c2, .w = 1.0}, */
-                            {.type = sobolev_constraint_type::c4, .w = 5.0},
-                            {.type = sobolev_constraint_type::c1, .w = 5.0},
-                           /*{.type = sobolev_constraint_type::elastic, .w = 0.5}*/},
-      .constraint_cg = 12};
+      .hard_constraints = {
+                           //{.type = sobolev_constraint_type::edge_length},
+                           //{.type = sobolev_constraint_type::edge_length_sparse},
+                           {.type = sobolev_constraint_type::total_length}, // 1 global sum(l_e)=L_0 row (free intra/inter-loop length flow)
+                           //{.type = sobolev_constraint_type::loop_length},  // 1 sum(l_e)=L_{0,k} row per loop (free intra-loop slack flow)
+                           //{.type = sobolev_constraint_type::edge_length_sparse},
+                           //{.type = sobolev_constraint_type::barycenter_xy},
+                           //{.type = sobolev_constraint_type::floor},
+                           {.type = sobolev_constraint_type::barycenter},
+                           {.type = sobolev_constraint_type::contact, .w = 1.25},
+                          },
+      // For gravity + floor contact, replace .barycenter with .barycenter_xy
+      // (and optionally add .floor for hard unilateral contact):
+      // .hard_constraints = {{.type = sobolev_constraint_type::edge_length},
+      //                      {.type = sobolev_constraint_type::barycenter_xy},
+      //                      {.type = sobolev_constraint_type::floor}},
+      .proj_constraints = { {.type = sobolev_constraint_type::dupin_c2, .w = 8.0},
+                            {.type = sobolev_constraint_type::dupin_c1, .w = 4.0},
+                            //{.type = sobolev_constraint_type::c2, .w = 2.0},
+                            //{.type = sobolev_constraint_type::c4, .w = 2.0},
+                            /*{.type = sobolev_constraint_type::c1, .w = 0.1},
+                            {.type = sobolev_constraint_type::elastic, .w = 0.01}*/},
+      .constraint_cg = 12,
+      // Isotropic gravity + compliant floor contact (disabled by default):
+      // .load = {.gravity = 2.0, .floor_enable = true, .floor_auto = true,
+      //          .floor_clearance = 0.02, .floor_stiffness = 40.0},
+      .load = {.gravity = 0.0,
+               .floor_enable = false,
+               .floor_auto = false,
+               .floor_clearance = 0.02,
+               .floor_stiffness = 40.0},
+      .optimizer = {.method = numeric::optimizer_method::steepest,
+                    .lbfgs_m = 10}};
 
   bool use_velocity_block = true;
   bool ccd_enable = true;
   bool ccd_verbose = true;
-  bool show_tp_gradients = true;
+  bool show_tp_gradients = false;
+  int poly_substeps = 4; ///< >1: Catmull-Rom display sub-frames per physics solve (1-frame lag, scalar-field blended)
+
+  albers::knot_lightfield_mc_config lightfield{
+      .enable = true,
+      //.mode = albers::knot_lightfield_mode::clebsch_knotted_field,
+      //.mode = albers::knot_lightfield_mode::kedia_irvine_hopf,
+      //.mode = albers::knot_lightfield_mode::hopf_torus_foliation,
+      //.mode = albers::knot_lightfield_mode::magnetic_envelope,
+      //.mode = albers::knot_lightfield_mode::seifert_surface,
+      //.mode = albers::knot_lightfield_mode::biot_savart_intensity,
+      //.mode = albers::knot_lightfield_mode::harmonic_channel,
+      .mode = albers::knot_lightfield_mode::darboux_cyclide_surface,
+      
+      .grid_res = 128,
+      .bbox_pad = 0.32,
+      .max_curve_edges = 0, // <=0: use all curve vertices via BH-GMRES
+      .phase_offset = 0.0,
+      .dual_phase_sheets = false,
+      .iso_value = 0.0,
+      .core_a = 0.055,
+      .bh_eps = 0.40,
+      .wire_clip_radius = 0.0,
+      .color_gain = 1.0,
+      .alpha = 0.36,
+      .nested_shells = 3,
+      .shell_fracs = {0.05, 0.15, 0.3},
+      .num_field_lines = 8,
+      .field_line_steps = 900,
+      .field_line_twist = 1.35,
+      .field_line_radius = 0.005,
+      .smooth_iters = 2,
+      .attach_seifert_boundary = true,
+      // Option A — exact Kedia-Irvine Fig. 2 presets:
+      //   (2,3) trefoil, (2,5) cinquefoil, (2,2) 4-Hopf linked rings
+      .kedia_p = 2,
+      .kedia_q = 3,
+      .kedia_show_dual_cores = false,
+      .kedia_time = 0.0,
+      .kedia_time_step = 0.0,
+      .kedia_scale = 0.45,
+      .kedia_core_radius = 0.016,
+      .kedia_lines_per_core = 1,
+      // Option B — generalized Hopf-torus foliation on the live unknotting rod
+      .hopf_wind_p = 2,
+      .hopf_wind_q = 9,
+      .hopf_lines_per_core = 2,
+      .hopf_torus_pol_res = 24,
+      // Volumetric Clebsch / Kedia-2016 B = ∇ρ_S3 × (p ∇θ - q ∇φ_lon) on live γ(t)
+      .clebsch_p = 5,
+      .clebsch_q = 9,
+      .clebsch_lines_per_core = 6,
+      .clebsch_smooth_sharpness = 5.0,
+      .clebsch_lobe_scale = 1.0,
+      .clebsch_use_quat_field = true,
+      .quat_field_power = 3.0,
+      .quat_field_tilt = 0.0,
+      .quat_lock_to_iso = true,
+      // Darboux / Dupin BH fields (.mode = darboux_cyclide_surface):
+      .darboux_field = albers::darboux_surface_field::biharmonic,
+      //.darboux_field = albers::darboux_surface_field::biharmonic,
+      //.darboux_field = albers::darboux_surface_field::shepard,
+      //.darboux_field = albers::darboux_surface_field::closed_cyclide,
+      .darboux_tension = 0.0,
+      .darboux_clip_radius = 0.0,
+      .darboux_shepard_p = 3.0,
+      .darboux_gravity = 0.0,
+      .darboux_floor_enable = false,
+      .darboux_floor_auto = false,
+      .darboux_floor_clearance = 0.02,
+      .darboux_floor_stiffness = 25.0,
+      .darboux_local_fit = extend_config(
+          k_braid_base_local_fit,
+          [](auto &c) {
+            c.shape = albers::dupin_local_fit_shape::lie_dipole; // quadric, torus, lie_dipole
+            c.seg_reach = 80.0;
+            c.grad_smooth_w = 0.80;
+            c.shape_smooth_w = 0.80;
+          }),
+      .darboux_probes =
+          {
+              //.farfield_shape = albers::dupin_farfield_shape::auto_fit, // torus when open center, else PCA ellipsoid
+              //.farfield_shape = albers::dupin_farfield_shape::mobius_inversion,
+              .farfield_shape = albers::dupin_farfield_shape::rolling,
+              //.farfield_shape = albers::dupin_farfield_shape::torus,
+              //.farfield_shape = albers::dupin_farfield_shape::sphere,
+              //.farfield_shape = albers::dupin_farfield_shape::ellipsoid,
+              //.farfield_shape = albers::dupin_farfield_shape::none,
+              .farfield_v = 0.1,      // >0: closes far-field Willmore sheet onto itself while keeping interior tension=0
+              .farfield_r_scale = 1.5,
+              .farfield_slope = 0.35, // Hermite outward slope ∂_n f > 0 at closure boundary
+              .farfield_sites = 48,
+              .groove_max_sites = 64,
+              .groove_clear_frac = 0.46,
+              .groove_curv_scale = 0.85,
+              .groove_min_rms_frac = 0.015,
+              .groove_min_seg_scale = 0.6,
+          },
+      .darboux_willmore =
+          {
+              .decoupled_slope = false,  // Keep rendered lightfield showing "what is"
+              .curve_compliance = 0.05,  // Lightfield interpolation compliance
+              .slope_compliance = 0.02,
+              .off_curve_scale = 0.35,   // Multiplier on curve_compliance for local normal/bitangent offset pins
+              .hull_compliance = 0.0,    // Global far-field/groove probe compliance (0 = rigid outer envelope)
+              .surf_energy_w = 0.0,      // Physics-only (unused in lightfield MC extraction)
+              .ball_normal_w = 0.0,      // Physics-only (unused in lightfield MC extraction)
+              .curvature_flow_w = 0.0,   // Physics-only (unused in lightfield MC extraction)
+          },
+  };
 };
 
 inline const braid_planar_demo_config k_braid_planar_demo_default{};
 
-/// Graph: (soft|raw) TP → solver. Frame loop: ccd_step until dt is filled.
+/// Energy-first TP → with_force / with_velocity → run_solver_step.
+/// Frame loop: ccd_step until the accepted displacement is spent.
 class braid_planar_demo {
 public:
   using ptr = std::shared_ptr<braid_planar_demo>;
@@ -156,6 +484,14 @@ public:
     __R->_r = _cfg.rod_radius;
     __R_planar->_r = _cfg.rod_radius;
 
+    if (_cfg.wrap.frames > 0) {
+      _wrap = make_braid_wrap_state(b, planar, sphere, _cfg.wrap.style,
+                                    _cfg.rod_radius);
+      _wrap_frame = 0;
+      _post_wrap_frame = 0;
+      _wrap_done = false;
+    }
+
     if (_cfg.show_planar_graph) {
       real x_min = __R_planar->x()[0][0], x_max = x_min;
       real y_min = __R_planar->x()[0][1], y_max = y_min;
@@ -176,12 +512,80 @@ public:
     }
 
     const real lavg = std::max(__R->lavg(), real(1e-6));
-    real C = 2.0;
-    __Rd = asawa::rod::dynamic::create(__R, C * lavg, 2.0 * C * lavg,
-                                       0.25 * C * lavg);
+    const real l_remesh =
+        (_cfg.remesh.target_len > real(0))
+            ? _cfg.remesh.target_len
+            : (std::max(_cfg.remesh.target_scale, real(1e-3)) * lavg);
+    __Rd = asawa::rod::dynamic::create(
+        __R, l_remesh,
+        std::max(_cfg.remesh.split_ratio, real(1.05)) * l_remesh,
+        std::max(_cfg.remesh.bridge_ratio, real(0.01)) * l_remesh);
+    if (!(_cfg.tp.cyclide.local_fit.ref_seg_len > real(0)))
+      _cfg.tp.cyclide.local_fit.ref_seg_len = __Rd->_Cc;
+    if (!(_cfg.lightfield.darboux_local_fit.ref_seg_len > real(0)))
+      _cfg.lightfield.darboux_local_fit.ref_seg_len = __Rd->_Cc;
+
+    __R->ensure_default_datums();
+    _hist_x1 = asawa::rod::vec3_catmull_datum::create(asawa::VERTEX, __R->x());
+    _hist_x2 = asawa::rod::vec3_catmull_datum::create(asawa::VERTEX, __R->x());
+    _hist_x3 = asawa::rod::vec3_catmull_datum::create(asawa::VERTEX, __R->x());
+    _hist_u1 = asawa::rod::quat_slerp_datum::create(asawa::VERTEX, __R->u());
+    _hist_u2 = asawa::rod::quat_slerp_datum::create(asawa::VERTEX, __R->u());
+    __R->insert_datum(_hist_x1);
+    __R->insert_datum(_hist_x2);
+    __R->insert_datum(_hist_x3);
+    __R->insert_datum(_hist_u1);
+    __R->insert_datum(_hist_u2);
+
+    if (_cfg.wrap.frames <= 0 && __Rd) {
+      __Rd->step();
+      __R->_update_frames();
+      _hist_x1->__data = __R->x();
+      _hist_x2->__data = __R->x();
+      _hist_x3->__data = __R->x();
+      _hist_u1->__data = __R->u();
+      _hist_u2->__data = __R->u();
+    }
 
     _tp_constraints = make_sobolev_constraint_solver(_cfg.tp);
     _tp_constraints.init_rest(*__R);
+    _tp_stepper.reset();
+    {
+      const vec3 fn = (_cfg.tp.load.floor_normal.squaredNorm() > real(1e-20))
+                          ? _cfg.tp.load.floor_normal.normalized()
+                          : vec3(0, 0, 1);
+      _floor_normal = fn;
+      _floor_d = _tp_constraints.resolved_floor_d(_cfg.tp.load.floor_d);
+      vec3 c_init = vec3::Zero();
+      int n_init_v = 0;
+      for (const vec3 &q : __R->x()) {
+        c_init += q;
+        ++n_init_v;
+      }
+      if (n_init_v > 0)
+        c_init /= real(n_init_v);
+      real r_tan = real(0);
+      for (const vec3 &q : __R->x()) {
+        const vec3 dvec = q - c_init;
+        const vec3 tvec = dvec - dvec.dot(fn) * fn;
+        r_tan = std::max(r_tan, tvec.norm());
+      }
+      _floor_origin = c_init - (c_init.dot(fn) - (_floor_d - _cfg.rod_radius)) * fn;
+      _floor_radius = std::max(r_tan * _cfg.floor_grid.scale, real(0.5));
+    }
+    if (_cfg.tp.load.floor_enable && _cfg.lightfield.darboux_floor_enable &&
+        _cfg.lightfield.darboux_floor_auto) {
+      const vec3 fn = (_cfg.tp.load.floor_normal.squaredNorm() > real(1e-20))
+                          ? _cfg.tp.load.floor_normal.normalized()
+                          : vec3(0, 0, 1);
+      _cfg.lightfield.darboux_floor_auto = false;
+      _cfg.lightfield.darboux_floor_normal = fn;
+      _cfg.lightfield.darboux_floor_d =
+          _tp_constraints.resolved_floor_d(_cfg.tp.load.floor_d);
+      if (_cfg.lightfield.darboux_floor_stiffness <= real(0))
+        _cfg.lightfield.darboux_floor_stiffness =
+            _cfg.tp.load.floor_stiffness;
+    }
 
     _rod_pos = std::make_shared<hepworth::block::rod_position_block>(__R, __Rd);
     _rod_vel = std::make_shared<hepworth::block::rod_velocity_block>(__R, __Rd);
@@ -202,6 +606,12 @@ public:
     if (ccd.neighborhood.dt_max <= 0.0)
       ccd.neighborhood.dt_max = ccd.dt_max;
     _ccd = ccd;
+
+    if (_cfg.use_velocity_block) {
+      _rod_vel->with_velocity([this]() { return _drive; });
+    } else {
+      _rod_pos->with_force([this]() { return _drive; });
+    }
 
     if (_cfg.use_velocity_block && use_frames) {
       _solver_config_vel_frame =
@@ -226,11 +636,6 @@ public:
               .damping(_cfg.damping)
               .iterations(_cfg.iterations)
               .build();
-
-      _solver_node_vel_frame =
-          _graph.create_node<hepworth::block::block_solver_node<
-              hepworth::block::rod_velocity_block,
-              hepworth::block::rod_quaternion_block>>(_solver_config_vel_frame);
     } else if (_cfg.use_velocity_block) {
       _solver_config_vel =
           hepworth::block::block_solver_builder<
@@ -250,10 +655,6 @@ public:
               .damping(_cfg.damping)
               .iterations(_cfg.iterations)
               .build();
-
-      _solver_node_vel =
-          _graph.create_node<hepworth::block::block_solver_node<
-              hepworth::block::rod_velocity_block>>(_solver_config_vel);
     } else if (use_frames) {
       _solver_config_pos_frame =
           hepworth::block::block_solver_builder<
@@ -277,11 +678,6 @@ public:
               .damping(_cfg.damping)
               .iterations(_cfg.iterations)
               .build();
-
-      _solver_node_pos_frame =
-          _graph.create_node<hepworth::block::block_solver_node<
-              hepworth::block::rod_position_block,
-              hepworth::block::rod_quaternion_block>>(_solver_config_pos_frame);
     } else {
       _solver_config_pos =
           hepworth::block::block_solver_builder<
@@ -301,35 +697,292 @@ public:
               .damping(_cfg.damping)
               .iterations(_cfg.iterations)
               .build();
-
-      _solver_node_pos =
-          _graph.create_node<hepworth::block::block_solver_node<
-              hepworth::block::rod_position_block>>(_solver_config_pos);
     }
-
-    _tp = tangent_point_drive::create(_graph, __R, __Rd, _cfg.tp,
-                                      _cfg.rod_radius);
-    _tp.set_velocity_output(_cfg.use_velocity_block);
-    if (_solver_node_vel_frame)
-      _tp.link_to(_graph, _solver_node_vel_frame->input_at<0>());
-    else if (_solver_node_vel)
-      _tp.link_to(_graph, _solver_node_vel->input_at<0>());
-    else if (_solver_node_pos_frame)
-      _tp.link_to(_graph, _solver_node_pos_frame->input_at<0>());
-    else
-      _tp.link_to(_graph, _solver_node_pos->input_at<0>());
   }
 
   const braid_planar_demo_config &config() const { return _cfg; }
+  const sobolev_constraint_solver &tp_constraints() const {
+    return _tp_constraints;
+  }
   const asawa::rod::rod &rod() const { return *__R; }
   const asawa::rod::rod &planar_rod() const { return *__R_planar; }
   asawa::rod::rod::ptr rod_ptr() const { return __R; }
+  real remesh_target_len() const { return __Rd ? __Rd->_Cc : real(0); }
   const ccd_step_stats &last_ccd_stats() const { return _ccd_stats; }
   const ccd_neighborhood_result &last_neighborhood() const {
     return _ccd_stats.last;
   }
 
+  std::vector<std::vector<vec3>> extract_loops_from_pose(
+      const std::vector<vec3> &pose_x) const {
+    std::vector<std::vector<vec3>> loops;
+    if (!__R)
+      return loops;
+    const auto pack = rod_loop_detail::extract_closed_loops(*__R);
+    loops.reserve(pack.loops.size());
+    for (const auto &lp : pack.loops) {
+      std::vector<vec3> pts;
+      pts.reserve(lp.size());
+      for (int cid : lp) {
+        const size_t id = static_cast<size_t>(cid);
+        pts.push_back(id < pose_x.size() ? pose_x[id] : vec3::Zero());
+      }
+      loops.push_back(std::move(pts));
+    }
+    return loops;
+  }
+
+  void compute_display_pose(std::vector<vec3> &x_out,
+                            std::vector<quat> &u_out) const {
+    if (!__R)
+      return;
+    if (_cfg.poly_substeps <= 1 || _poly_keyframes == 0 || !_hist_x1 ||
+        !_hist_x2 || !_hist_x3 || !_hist_u1 || !_hist_u2) {
+      x_out = __R->x();
+      u_out = __R->u();
+      return;
+    }
+    const real t = std::clamp(_disp_tau, real(0), real(1));
+    const auto &p0 = _hist_x3->__data;
+    const auto &p1 = _hist_x2->__data;
+    const auto &p2 = _hist_x1->__data;
+    const auto &p3 = __R->x();
+    const size_t n = std::min({p0.size(), p1.size(), p2.size(), p3.size()});
+    x_out.resize(n);
+    const real t2 = t * t;
+    const real t3 = t2 * t;
+    for (size_t i = 0; i < n; ++i) {
+      x_out[i] =
+          real(0.5) *
+          ((real(2) * p1[i]) + (-p0[i] + p2[i]) * t +
+           (real(2) * p0[i] - real(5) * p1[i] + real(4) * p2[i] - p3[i]) * t2 +
+           (-p0[i] + real(3) * p1[i] - real(3) * p2[i] + p3[i]) * t3);
+    }
+    const auto &q1 = _hist_u2->__data;
+    const auto &q2 = _hist_u1->__data;
+    const size_t nq = std::min(q1.size(), q2.size());
+    u_out.resize(nq);
+    for (size_t i = 0; i < nq; ++i)
+      u_out[i] = q1[i].slerp(t, q2[i]).normalized();
+  }
+
+  bool in_wrap() const {
+    return _cfg.wrap.frames > 0 && !_wrap_done && _wrap.valid();
+  }
+
+  mesh_snapshot make_display_rod_mesh() const {
+    if (in_wrap())
+      return make_rod_mesh_snapshot(*_wrap.rod, _cfg.rod_color);
+    if (_cfg.poly_substeps <= 1 || _poly_keyframes == 0)
+      return make_rod_mesh_snapshot(*__R, _cfg.rod_color);
+    std::vector<vec3> xd;
+    std::vector<quat> ud;
+    compute_display_pose(xd, ud);
+    return make_rod_mesh_snapshot(*__R, xd, ud, _cfg.rod_color);
+  }
+
+  void toggle_lightfield() { _cfg.lightfield.enable = !_cfg.lightfield.enable; }
+
+  real lightfield_fade() const {
+    if (_cfg.wrap.frames <= 0 || _cfg.wrap.show_lightfield_during_wrap)
+      return real(1);
+    if (in_wrap())
+      return real(0);
+    if (_cfg.wrap.lightfield_fade_frames <= 0)
+      return real(1);
+    const real s = std::clamp(
+        static_cast<real>(_post_wrap_frame) /
+            static_cast<real>(_cfg.wrap.lightfield_fade_frames),
+        real(0), real(1));
+    return eval_braid_wrap_ease(s, braid_wrap_ease::smoothstep);
+  }
+
+  bool has_floor_constraint() const {
+    if (_cfg.tp.load.floor_enable)
+      return true;
+    for (const auto &c : _cfg.tp.hard_constraints) {
+      if (c.type == sobolev_constraint_type::floor)
+        return true;
+    }
+    for (const auto &c : _cfg.tp.proj_constraints) {
+      if (c.type == sobolev_constraint_type::floor)
+        return true;
+    }
+    return false;
+  }
+
+  void draw_floor_grid() const {
+    if (!_cfg.floor_grid.enable || !has_floor_constraint())
+      return;
+    const real fade = lightfield_fade();
+    if (fade <= real(1e-4))
+      return;
+
+    const vec3 n = _floor_normal;
+    const vec3 ref =
+        (std::abs(n.z()) < real(0.9)) ? vec3(0, 0, 1) : vec3(1, 0, 0);
+    const vec3 e1 = n.cross(ref).normalized();
+    const vec3 e2 = n.cross(e1).normalized();
+
+    const real R = _floor_radius;
+    const real spacing = std::max(_cfg.floor_grid.spacing, real(1e-3));
+    const int n_lines = std::max(1, static_cast<int>(std::floor(R / spacing)));
+    const real base_hw =
+        real(0.5) * _cfg.floor_grid.line_width * (real(0.35) + real(0.65) * fade);
+
+    auto radial_alpha = [&](real u, real v) -> real {
+      const real r = std::sqrt(u * u + v * v);
+      if (r >= R)
+        return real(0);
+      const real t =
+          std::clamp((r - real(0.55) * R) / std::max(real(0.45) * R, real(1e-6)),
+                     real(0), real(1));
+      const real vignette = real(1) - eval_braid_wrap_ease(t, braid_wrap_ease::smoothstep);
+      return _cfg.floor_grid.alpha * fade * vignette;
+    };
+
+    auto emit_grid_line = [&](const vec3 &dir, const vec3 &perp, real offset,
+                              bool is_axis) {
+      if (std::abs(offset) >= R)
+        return;
+      const real half_len =
+          std::sqrt(std::max(real(0), R * R - offset * offset));
+      const int segs = std::max(6, static_cast<int>(std::ceil(real(2) * half_len / spacing)));
+      const real hw = is_axis ? (real(1.35) * base_hw) : base_hw;
+      const real axis_boost = is_axis ? real(1.2) : real(1.0);
+
+      for (int s = 0; s < segs; ++s) {
+        const real t0 = -half_len + real(2) * half_len * real(s) / real(segs);
+        const real t1 = -half_len + real(2) * half_len * real(s + 1) / real(segs);
+        const real a0 = std::min(real(1), radial_alpha(offset, t0) * axis_boost);
+        const real a1 = std::min(real(1), radial_alpha(offset, t1) * axis_boost);
+        if (a0 <= real(1.5e-3) && a1 <= real(1.5e-3))
+          continue;
+
+        const vec3 c0_pt = _floor_origin + offset * perp + t0 * dir;
+        const vec3 c1_pt = _floor_origin + offset * perp + t1 * dir;
+        const vec3 p00 = c0_pt - hw * perp;
+        const vec3 p01 = c0_pt + hw * perp;
+        const vec3 p10 = c1_pt - hw * perp;
+        const vec3 p11 = c1_pt + hw * perp;
+
+        const vec4 col0(_cfg.floor_grid.color.x(), _cfg.floor_grid.color.y(),
+                        _cfg.floor_grid.color.z(), a0);
+        const vec4 col1(_cfg.floor_grid.color.x(), _cfg.floor_grid.color.y(),
+                        _cfg.floor_grid.color.z(), a1);
+        geometry_logger::tri(p00, p10, p11, col0, col1, col1);
+        geometry_logger::tri(p00, p11, p01, col0, col1, col0);
+      }
+    };
+
+    for (int i = -n_lines; i <= n_lines; ++i) {
+      const real off = real(i) * spacing;
+      emit_grid_line(e1, e2, off, i == 0);
+      emit_grid_line(e2, e1, off, i == 0);
+    }
+  }
+
+  void draw_lightfield() const {
+    if (!_cfg.lightfield.enable)
+      return;
+    const real fade = lightfield_fade();
+    if (fade <= real(1e-4))
+      return;
+    albers::knot_lightfield_mc_config lf_cfg = _cfg.lightfield;
+    lf_cfg.alpha *= fade;
+    if (lf_cfg.mode == albers::knot_lightfield_mode::kedia_irvine_hopf) {
+      albers::emit_knot_lightfield_mc({}, lf_cfg, _last_frame);
+      return;
+    }
+    if (!__R)
+      return;
+    std::vector<vec3> xd;
+    std::vector<quat> ud;
+    compute_display_pose(xd, ud);
+    const auto loops = extract_loops_from_pose(xd);
+    if (loops.empty())
+      return;
+    if (_cfg.poly_substeps > 1 && _poly_keyframes > 0 &&
+        lf_cfg.mode == albers::knot_lightfield_mode::darboux_cyclide_surface &&
+        !_df_prev.pts.empty() && !_df_curr.pts.empty()) {
+      albers::emit_knot_lightfield_mc(loops, lf_cfg, _last_frame,
+                                      &_df_prev, &_df_curr, _disp_tau);
+    } else {
+      albers::emit_knot_lightfield_mc(loops, lf_cfg, _last_frame);
+    }
+  }
+
   void step(int frame) {
+    _last_frame = frame;
+    if (in_wrap()) {
+      const int total = std::max(_cfg.wrap.frames, 1);
+      const int h0 = std::clamp(_cfg.wrap.hold_start_frames, 0, total - 1);
+      const int h1 = std::clamp(_cfg.wrap.hold_end_frames, 0, total - 1 - h0);
+      const int move_frames = std::max(total - h0 - h1, 1);
+      ++_wrap_frame;
+      const real s = std::clamp(
+          static_cast<real>(_wrap_frame - h0) / static_cast<real>(move_frames),
+          real(0), real(1));
+      const real tau = eval_braid_wrap_ease(s, _cfg.wrap.ease);
+      _wrap.evaluate(tau, _cfg.wrap.style);
+      if (_wrap_frame >= total) {
+        _wrap_done = true;
+        if (__Rd) {
+          __Rd->step();
+          __R->_update_frames();
+          if (_hist_x1 && _hist_x2 && _hist_x3 && _hist_u1 && _hist_u2) {
+            _hist_x1->__data = __R->x();
+            _hist_x2->__data = __R->x();
+            _hist_x3->__data = __R->x();
+            _hist_u1->__data = __R->u();
+            _hist_u2->__data = __R->u();
+          }
+          _tp_constraints.init_rest(*__R);
+          _tp_stepper.reset();
+        }
+      }
+      return;
+    }
+    if (_cfg.wrap.frames > 0 && _post_wrap_frame < _cfg.wrap.lightfield_fade_frames)
+      ++_post_wrap_frame;
+    const int K = std::max(_cfg.poly_substeps, 1);
+    if (K <= 1) {
+      step_physics(frame);
+      return;
+    }
+    const int sub = _poly_phase % K;
+    ++_poly_phase;
+    if (sub == 0) {
+      if (_hist_x3 && _hist_x2 && _hist_x1 && _hist_u2 && _hist_u1) {
+        _hist_x3->__data = _hist_x2->__data;
+        _hist_x2->__data = _hist_x1->__data;
+        _hist_x1->__data = __R->x();
+        _hist_u2->__data = _hist_u1->__data;
+        _hist_u1->__data = __R->u();
+      }
+      step_physics(frame);
+
+      if (_cfg.lightfield.enable &&
+          _cfg.lightfield.mode ==
+              albers::knot_lightfield_mode::darboux_cyclide_surface) {
+        const auto loops_h1 = extract_loops_from_pose(_hist_x1->__data);
+        if (_poly_keyframes == 0) {
+          _df_curr = albers::build_darboux_field_for_lightfield(
+              loops_h1, _cfg.lightfield);
+          _df_prev = _df_curr;
+        } else {
+          _df_prev = std::move(_df_curr);
+          _df_curr = albers::build_darboux_field_for_lightfield(
+              loops_h1, _cfg.lightfield);
+        }
+      }
+      ++_poly_keyframes;
+    }
+    _disp_tau = (_poly_keyframes <= 1) ? real(0) : (real(sub) / real(K));
+  }
+
+  void step_physics(int frame) {
+    _last_frame = frame;
     auto sync_dx_max = [this]() {
       if (_cfg.use_velocity_block || _ccd_dx_max_explicit ||
           !(_cfg.tp.ccd_dx_max_frac > 0.0))
@@ -339,16 +992,24 @@ public:
     };
 
     auto refresh_tp = [this](real h) {
-      _tp.set_step_h(h);
-      _tp.compute();
+      _drive = tp_grad_energy(*__R, *__Rd, _cfg.tp, &_tp_constraints);
+      for (vec3 &a : _drive)
+        a *= real(-1);
+      if (!_cfg.use_velocity_block && h > real(0)) {
+        const real h2 = h * h;
+        for (vec3 &a : _drive)
+          a *= h2;
+      }
     };
 
     auto mutable_drive_field = [this]() -> std::vector<vec3> & {
-      return _tp.data();
+      return _drive;
     };
 
     auto draw_drive = [this](const std::vector<vec3> &drive) {
-      if (_cfg.show_tp_gradients)
+      if (_cfg.show_tp_gradients &&
+          !(_cfg.lightfield.enable &&
+            _cfg.lightfield.mode == albers::knot_lightfield_mode::kedia_irvine_hopf))
         draw_rod_drive_field(*__R, drive);
     };
 
@@ -442,7 +1103,8 @@ public:
 
     {
       tp_curvature_propose prop =
-          tp_propose_curvature_step(*__R, *__Rd, _cfg.tp, &_tp_constraints);
+          tp_propose_curvature_step(*__R, *__Rd, _cfg.tp, &_tp_constraints,
+                                    &_tp_stepper);
       frozen_disp = std::move(prop.displacement);
       const tp_line_search_result &ls = prop.ls;
       alpha_star = ls.alpha;
@@ -523,6 +1185,12 @@ public:
             // v is the remaining δ, so h > 1 would step past it.
             if (have_frozen)
               dti = std::min(dti, real(1.0));
+            if (dti > real(0)) {
+              const rod_edge_ccd_result edge_hit =
+                  rod_edge_edge_ray_toi(*__R, drive, dti);
+              if (edge_hit.hit && edge_hit.toi >= real(0))
+                dti = std::min(dti, real(0.8) * edge_hit.toi);
+            }
           } else {
             _ccd_breakdown.drive = ccd_field_stats_vec(drive);
             ccd_diagnose_rod(*__R, &_ccd_breakdown.rod_x);
@@ -598,7 +1266,8 @@ public:
               << " alpha_left=" << alpha_left << std::endl;
 
     if (_cfg.ccd_verbose && have_frozen) {
-      const real E_tp_post = tp_energy(*__R, *__Rd, _cfg.tp);
+      const real E_tp_post =
+          tp_energy(*__R, *__Rd, _cfg.tp, &_tp_constraints);
       const real dE_frame = E_tp_post - E0_frame;
       const real dE_prev =
           _have_E_prev_post ? (E_tp_post - _E_prev_post) : real(0.0);
@@ -626,6 +1295,14 @@ public:
 
 private:
   braid_planar_demo_config _cfg;
+  braid_wrap_state _wrap;
+  int _wrap_frame = 0;
+  int _post_wrap_frame = 0;
+  bool _wrap_done = true;
+  vec3 _floor_normal = vec3(0, 0, 1);
+  real _floor_d = real(0);
+  vec3 _floor_origin = vec3::Zero();
+  real _floor_radius = real(1.5);
   asawa::rod::rod::ptr __R_planar;
   asawa::rod::rod::ptr __R;
   asawa::rod::dynamic::ptr __Rd;
@@ -643,43 +1320,36 @@ private:
   hepworth::block::block_solver_config<hepworth::block::rod_velocity_block,
                                        hepworth::block::rod_quaternion_block>
       _solver_config_vel_frame;
-  liblombardi::GraphContext _graph;
-  tangent_point_drive _tp{};
+  hepworth::block::projection_solver _solver;
+  std::vector<vec3> _drive;
   sobolev_constraint_solver _tp_constraints;
-  hepworth::block::block_solver_node<hepworth::block::rod_position_block>::ptr
-      _solver_node_pos;
-  hepworth::block::block_solver_node<hepworth::block::rod_velocity_block>::ptr
-      _solver_node_vel;
-  hepworth::block::block_solver_node<hepworth::block::rod_position_block,
-                                     hepworth::block::rod_quaternion_block>::ptr
-      _solver_node_pos_frame;
-  hepworth::block::block_solver_node<hepworth::block::rod_velocity_block,
-                                     hepworth::block::rod_quaternion_block>::ptr
-      _solver_node_vel_frame;
+  numeric::first_order_stepper _tp_stepper;
   ccd_config _ccd{};
   ccd_step_stats _ccd_stats{};
   ccd_dt_breakdown _ccd_breakdown{};
   void solve_rod(real dti) {
-    if (_solver_node_vel_frame) {
-      _solver_node_vel_frame->set_dt(dti);
-      _solver_node_vel_frame->compute();
-    } else if (_solver_node_vel) {
-      _solver_node_vel->set_dt(dti);
-      _solver_node_vel->compute();
-    } else if (_solver_node_pos_frame) {
-      _solver_node_pos_frame->set_dt(dti);
-      _solver_node_pos_frame->compute();
+    const bool use_frames = _cfg.straight_w > real(0);
+    if (_cfg.use_velocity_block && use_frames) {
+      _solver_config_vel_frame.dt = dti;
+      hepworth::block::run_solver_step(_solver_config_vel_frame, _solver);
+    } else if (_cfg.use_velocity_block) {
+      _solver_config_vel.dt = dti;
+      hepworth::block::run_solver_step(_solver_config_vel, _solver);
+    } else if (use_frames) {
+      _solver_config_pos_frame.dt = dti;
+      hepworth::block::run_solver_step(_solver_config_pos_frame, _solver);
     } else {
-      _solver_node_pos->set_dt(dti);
-      _solver_node_pos->compute();
+      _solver_config_pos.dt = dti;
+      hepworth::block::run_solver_step(_solver_config_pos, _solver);
     }
   }
 
   real project_sobolev_constraints() {
     if (_tp_constraints.empty() || !__R || !__Rd)
       return real(0);
-    const real l0 = _cfg.tp.sobolev.l0 * __Rd->_Cc;
-    return _tp_constraints.project_positions(*__R, _cfg.tp.sobolev, l0,
+    const auto scfg = effective_sobolev_cfg(_cfg.tp);
+    const real l0 = scfg.l0 * __Rd->_Cc;
+    return _tp_constraints.project_positions(*__R, scfg, l0,
                                              _cfg.ccd_verbose);
   }
 
@@ -694,6 +1364,7 @@ private:
     const std::vector<vec3> v_pre = __R->v();
     real dt_try = dti;
     real viol = real(0);
+    bool ccd_ok = false;
     int attempt = 0;
     for (; attempt < 10; ++attempt) {
       __R->x() = x_pre;
@@ -701,18 +1372,39 @@ private:
       solve_rod(dt_try);
       __R->_update_frames();
       viol = project_sobolev_constraints();
-      if (viol < tol)
+      const rod_edge_ccd_result ccd_check =
+          rod_edge_edge_toi(*__R, x_pre, __R->x());
+      ccd_ok = !ccd_check.hit;
+      if (!ccd_ok && _cfg.ccd_verbose) {
+        demo_log() << "[sobolev backproj] ccd_hit attempt=" << (attempt + 1)
+                   << " dt=" << dt_try << " toi=" << ccd_check.toi
+                   << " edges=(" << ccd_check.a0 << "-" << ccd_check.a1
+                   << "," << ccd_check.b0 << "-" << ccd_check.b1 << ")"
+                   << std::endl;
+      }
+      if ((!ccd_ok || !(viol < tol)) && _cfg.use_velocity_block &&
+          _drive.size() == x_pre.size()) {
+        __R->x() = x_pre;
+        __R->v() = v_pre;
+        for (size_t i = 0; i < x_pre.size(); ++i)
+          __R->x()[i] = x_pre[i] + dt_try * _drive[i];
+        __R->_update_frames();
+        viol = project_sobolev_constraints();
+        const rod_edge_ccd_result ccd_fb =
+            rod_edge_edge_toi(*__R, x_pre, __R->x());
+        ccd_ok = !ccd_fb.hit;
+      }
+      if (viol < tol && ccd_ok)
         break;
       const real next = dt_try * real(0.5);
       if (!(next > real(0)) || !(next < dt_try))
         break;
       dt_try = next;
     }
-    if (!(viol < tol)) {
+    if (!(viol < tol) || !ccd_ok) {
       __R->x() = x_pre;
       __R->v() = v_pre;
       __R->_update_frames();
-      viol = project_sobolev_constraints();
       dt_try = real(0);
     }
     if (_cfg.ccd_verbose) {
@@ -725,6 +1417,19 @@ private:
   bool _ccd_dx_max_explicit = false;
   real _E_prev_post = 0.0;
   bool _have_E_prev_post = false;
+  int _last_frame = 0;
+
+  // Polynomial sub-stepping history datums (split/collapsed natively by __Rd)
+  asawa::rod::vec3_catmull_datum::ptr _hist_x1;
+  asawa::rod::vec3_catmull_datum::ptr _hist_x2;
+  asawa::rod::vec3_catmull_datum::ptr _hist_x3;
+  asawa::rod::quat_slerp_datum::ptr _hist_u1;
+  asawa::rod::quat_slerp_datum::ptr _hist_u2;
+  int _poly_phase = 0;
+  int _poly_keyframes = 0;
+  real _disp_tau = 0.0;
+  albers::dupin_field _df_prev;
+  albers::dupin_field _df_curr;
 };
 
 class braid_planar_demo_adapter : public demo_adapter<braid_planar_demo> {
@@ -740,15 +1445,28 @@ public:
                                         "braid_sphere") {}
 
   std::optional<mesh_snapshot> rod_mesh() const override {
-    return make_rod_mesh_snapshot(demo()->rod(), demo()->config().rod_color);
+    const auto &lf = demo()->config().lightfield;
+    if (lf.enable && lf.mode == albers::knot_lightfield_mode::kedia_irvine_hopf)
+      return std::nullopt;
+    return demo()->make_display_rod_mesh();
   }
 
   std::optional<rod_snapshot> rod_polyline() const override {
-    if (!demo()->config().show_planar_graph)
+    const auto &lf = demo()->config().lightfield;
+    if (lf.enable && lf.mode == albers::knot_lightfield_mode::kedia_irvine_hopf)
+      return std::nullopt;
+    if (!demo()->config().show_planar_graph || demo()->in_wrap())
       return std::nullopt;
     return make_rod_snapshot(demo()->planar_rod(),
                              demo()->config().planar_color);
   }
+
+  void debug_draw() override {
+    demo()->draw_floor_grid();
+    demo()->draw_lightfield();
+  }
+
+  void toggle_section_spheres() override { demo()->toggle_lightfield(); }
 };
 
 } // namespace duchamp

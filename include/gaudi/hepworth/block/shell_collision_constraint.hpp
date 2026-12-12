@@ -38,7 +38,7 @@ public:
                              const real &w, std::vector<sim_block::ptr> blocks)
       : block_constraint(ids, w, blocks), _eps(eps) {}
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
     // Position-space targets: Aq = w*[x00,x01,x10,x11]; inactive p matches,
     // active p separates along the closest-approach axis to gap >= _eps.
     index_t i00 = this->_ids[0];
@@ -102,7 +102,7 @@ public:
     }
   }
 
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     index_t iA0 = _blocks[0]->get_offset_idx(this->_ids[0]);
     index_t iA1 = _blocks[0]->get_offset_idx(this->_ids[2]);
@@ -162,7 +162,7 @@ public:
     _rest_initialized = true;
   }
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
     index_t iP = this->_ids[0];
     index_t iT0 = this->_ids[1];
     index_t iT1 = this->_ids[2];
@@ -223,7 +223,7 @@ public:
     p.block(_id0 + 9, 0, 3, 1) = _w * (xT2 - w * dh * N);
   }
 
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     index_t iP = _blocks[0]->get_offset_idx(this->_ids[0]);
     index_t iT0 = _blocks[0]->get_offset_idx(this->_ids[1]);

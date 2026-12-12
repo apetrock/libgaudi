@@ -19,3 +19,6 @@
 [submodule "ext/libvermeer"]
 	path = ext/libvermeer
 	url = git@github.com:apetrock/libvermeer.git
+[submodule "ext/LBFGSpp"]
+	path = ext/LBFGSpp
+	url = https://github.com/yixuan/LBFGSpp.git

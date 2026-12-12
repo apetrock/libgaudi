@@ -170,7 +170,7 @@ Provenance URLs/DOIs: [SOURCES.txt](SOURCES.txt). PDFs may move to external stor
 - **doi:** https://doi.org/10.1007/s10659-006-9055-3
 - **tags:** `[twist, writhe, rods, Kirchhoff, instability, ring, Michell, shear]`
 - **summary:** A closed elastic ring twisted past Michell's threshold writhes out of plane (subcritical, to a figure-eight with self-contact). Linearizing Kirchhoff's equations about the twisted circle gives `Gamma tau = sqrt(3) K` (`Gamma` torsional over flexural rigidity, `K = 1/R`), total critical twist `Tw_c = 2 pi sqrt(3) / Gamma`, about two full turns. Twist energy grows as twist squared and is relieved by bending: the twist-to-writhe conversion.
-- **maps_to:** The shear / writhe study (`scripts/sympy/shear_writhe.py`, MATH.md 19.24): a tube's twist is a metric shear `r phi'`, free on a round tube until closure or other rows stop the slide, then converted to writhe at a Michell-like threshold.
+- **maps_to:** Quaternionic pitchfork (`quaternionic_twist_bifurcation.hpp`, MATH.md 19.24) kind `michell` / `perversion` on edge `τ_g`: control `τ0` vs `τ_c`; supercritical wells drive twist, rest + coupling give the writhe outlet. Kinds `von_karman` / `pearling` reuse the same `V(s)` on `κ_n`. Historical: shear / writhe study (`scripts/sympy/shear_writhe.py`).
 
 ## Armon, Efrati, Kupferman, Sharon 2011 — Geometry and Mechanics in the Opening of Chiral Seed Pods (Science 333, 1726)
 - **file:** `armon2011-chiral-seed-pods.pdf`
@@ -178,7 +178,7 @@ Provenance URLs/DOIs: [SOURCES.txt](SOURCES.txt). PDFs may move to external stor
 - **doi:** https://doi.org/10.1126/science.1203874
 - **tags:** `[incompatible-elasticity, growth, twist, helix, chirality, rest-state, shear, developable]`
 - **summary:** A strip with a flat reference metric and a saddle-like reference curvature at 45 degrees to its axis (`k0` along one diagonal, `-k0` along the other) is incompatible; it becomes a twisted helicoid (straight centerline, `H ~ 0`) when narrow and a cylindrical helix (curved centerline, `K ~ 0`, one principal curvature at the reference, the other zero) when wide. The transition is sharp at dimensionless width `w sqrt(k0 / t) ~ 2.5`, set by bending (`t^3 w k0^2`) against stretching (`t w (k0 w)^4`).
-- **maps_to:** A curvature-space chiral drive on the E3 frame rows (target tensor a saddle at an angle to the local axis, metric held): the solver should pick twist or writhe by scale as the paper predicts; a researched shear constraint (MATH.md 19.24).
+- **maps_to:** Quaternionic Armon `E_S+E_B` on the one-ring `(H, z)` (`quaternionic_chiral.hpp`, `quaternionic_ring.hpp`, MATH.md 19.24): `z̄ = z0 + i k0 z0/|z0|`, rest `(x0, N0)`, nest `t_eff`. The writhe cross is the companion (`quaternionic_writhe.hpp`). Not absolute `|ω−ω̄|`. Historical spoke path: MATH.md 19.23 / `chiral_drive.hpp`.
 
 ## Hunt, Ario 2005 — Twist Buckling and the Foldable Cylinder: an Exercise in Origami (Int. J. Non-Linear Mech. 40, 833)
 - **file:** none (paywalled)
@@ -214,6 +214,16 @@ Provenance URLs/DOIs: [SOURCES.txt](SOURCES.txt). PDFs may move to external stor
 - **summary:** Minimizes discrete Willmore \(W(f)=\tfrac14\langle Lf,\star Lf\rangle\) on a triangle mesh subject to an exact conformal-class constraint. Two metrics are discretely conformally equivalent iff their length cross ratios agree (Springborn, Pinkall, Schröder 2008): \(\log c = C\log\ell\), and conformal classes are \(\log\ell\) modulo vertex scale factors. The Lagrange multipliers are discrete quadratic differentials, read as edge tension that balances \(\operatorname{grad} W\). The saddle point is integrated by competitive gradient descent in a Sobolev metric, not by projecting an \(L^2\) step back onto the constraint. Positions may be vertex coordinates or differential coordinates, so an abstract metric can be realized with no initial immersion. Point, area, and volume constraints sit in the same Lagrangian. Without the conformal constraint every torus collapses to the Clifford torus and four point constraints on a sphere yield the round sphere.
 - **maps_to:** Shell fairing beside Crane, Pinkall, Schröder 2013 and `edge_willmore` in `shell_constraints.hpp`. Crane’s Möbius penalty limits area distortion and can drift in conformal class; this paper holds the class exactly via length cross ratios.
 - **cites / related:** Crane et al. 2013 (conformal Willmore flow; they note its conformal-class drift); Springborn, Pinkall, Schröder 2008 (CETM); Canham 1970 / Helfrich 1973 (area–volume vesicles).
+
+## Knöppel, Pinkall, Schröder, Soliman 2023 — Rolling Spheres and the Willmore Energy
+- **file:** `knoppel2023-rolling-spheres-willmore.pdf`
+- **url:** https://arxiv.org/abs/2311.02241
+- **pdf:** https://arxiv.org/pdf/2311.02241.pdf
+- **project:** https://www.yousufsoliman.com/projects/download/RollingSpheres.pdf
+- **tags:** `[willmore, mobius, quaternion, rolling-spheres, conformal, hepworth, DDG]`
+- **summary:** Geometric reading of Bobenko’s Möbius-invariant discrete Willmore energy: it is the curvature of a discrete connection obtained by rolling face circumspheres around a vertex (smooth analogue: Willmore integrand = rotational curvature of the connection from rolling the mean-curvature sphere congruence). Uses a projective quaternionic representation so the Möbius invariance is manifest. Discrete \(\mathcal{W}_i=\sum\beta_{ij}-2\pi\) from intersection angles of adjacent circumcircles; vanishes when the vertex star is spherical.
+- **maps_to:** Quaternionic Willmore catalog (`quaternionic_willmore.hpp`, MATH.md 19.24) and E3 frame / contact-sphere language beside `contact_net_gn`. Complements Crane 2013 (flow) and Soliman 2021 (constrained Willmore) with the rolling-sphere / quaternionic-connection story.
+- **cites / related:** Bobenko 2005 / Bobenko & Schröder (discrete Willmore); Soliman et al. 2021 (constrained Willmore); Crane, Pinkall, Schröder 2013 (conformal Willmore flow).
 
 ## Vaxman, Müller, Weber 2015 — Conformal Mesh Deformations with Möbius Transformations
 - **file:** `vaxman2015-conformal-mobius-deformations.pdf`
@@ -311,7 +321,7 @@ Provenance URLs/DOIs: [SOURCES.txt](SOURCES.txt). PDFs may move to external stor
 - **doi:** https://doi.org/10.1007/BF01389060
 - **tags:** `[willmore, hopf, elastic, shell, hepworth]`
 - **summary:** A Hopf torus is the preimage of a closed curve on \(S^2\) under the Hopf map \(S^3\to S^2\). If the curve has length \(L\) and encloses oriented area \(A\), the torus is isometric to \(\mathbb{R}^2/\Gamma\) with lattice generated by \((2\pi,0)\) and \((A/2, L/2)\). That area is the holonomy of the Hopf connection; it is how the fiber closes, not a local tilt of the curvature circle. The mean curvature of the torus equals the curvature \(\kappa\) of the spherical curve, and the Willmore energy reduces to \(\int(1+\kappa^2)\,ds\). Critical points are the Hopf tori over elastic curves on \(S^2\). A great circle gives the Clifford torus. Stereographic projection sends these to Willmore tori in \(\mathbb{R}^3\).
-- **maps_to:** `hopf_sweep` in `include/gaudi/hepworth/block/hopf_sweep.hpp`. The surface in this paper is a circle bundle over a curve on \(S^2\). The local section modulus \(\kappa=\mathrm{cn}(s,m)\) is not derived here; Pinkall cites Langer and Singer for the elastic curves.
+- **maps_to:** Quaternionic Hopf structure energy (`quaternionic_hopf.hpp`, MATH.md 19.24): soft pin of `(κ_n,τ_g)` to `(H0,|z|)` with phase; Clifford-style defaults from the torus radii. Related: `hopf_sweep` in `include/gaudi/hepworth/block/hopf_sweep.hpp`.
 - **cites / related:** Langer and Singer, *The total squared curvature of closed curves*, J. Differential Geom. 20 (1984), DOI `10.4310/jdg/1214438990` — elastic curves on \(S^2\), not fetched (no open PDF). Ferus and Pedit, Math. Z. 204 (1990), DOI `10.1007/BF02570873` — \(S^1\)-equivariant Willmore tori, not fetched (no open PDF). The arXiv preprint `dg-ga/9507001` is their later paper *Curved flats in symmetric spaces*, not this article.
 
 ## Eigensatz 2010 — Constraint-Based Surface Processing for Geometric Modeling and Architecture
@@ -418,6 +428,25 @@ Background for `docs/dynamic_mesh_correctness_plan.md` (TODO item 9). Titles and
 - **maps_to:** `scripts/sympy/cr_poisson/MATH.md` 18.6 and 19.7: the finite-element version (vertex cyclides as shape functions, edge spheres as interface DOFs, the common sphere of endpoint contact elements as the `contact` edge read-out, its residual a twist measure); `albers/lie_dupin.hpp`, `lie_ops.py`.
 - **cites / related:** Bobenko and Suris, *Discrete Differential Geometry: Integrable Structure* (AMS GSM 98, 2008; principal contact element nets, Lie sphere formulation; book, not archived); Cecil, *Lie Sphere Geometry*. Same group, in this folder: `1511.01777v2.pdf` (Bobenko, Schief, Suris, Techter, *On a discretization of confocal quadrics*), `2312.04341v1.pdf` (Bobenko, Fairley, *Circular nets with spherical parameter lines and terminating Laplace sequences*, own entry above).
 
+## Martens, Trettner, Bessmeltsev 2026 — The Antipodal Method: Fast, Accurate, and Robust 3D Generalized Winding Numbers
+- **file:** `martens2026-antipodal-wn.pdf`
+- **url:** https://arxiv.org/abs/2605.01536 (ACM Trans. Graph. 45, 4, Article 43 / SIGGRAPH 2026)
+- **project:** https://cedricmartens.com/publications/antipodal_wn
+- **code:** https://github.com/MartensCedric/antipodal
+- **tags:** `[winding, inside-outside, boundary-integral, ray-casting, calder, asawa, knot, Seifert]`
+- **summary:** Expresses the 3D generalized winding number as w_M(p) = chi(x0) + (1/4pi) sum_{(a,b) in dM} Area_{S^2_p}(a, b, -x0): one signed ray-surface intersection count chi(x0) plus a spherical triangle boundary sum using only the surface boundary edges dM with antipodal pole x1 = -x0 (via Van Oosterom-Strackee atan2). Exact to arbitrary precision, ~22x faster than exact hierarchical GWN and ~3x faster than Barill et al. 2018 on CPU, with O(|dM|) boundary cost independent of interior mesh resolution and grid-column ray reuse.
+- **maps_to:** Direct replacement candidate for `calder::fast_winding` in `knot_lightfield_mc.hpp` (`eval_solid_angle_calder` / vertex coloring & Seifert `cos(Omega/2)`): for our spanning cone on a closed knot, dM is just the ~180 knot edges (no cone BVH needed for fractional `Omega mod 4pi`, or 1 ray cast along a grid axis for full integer winding).
+- **cites / related:** Barill et al. 2018 (`fast-winding-numbers-for-soups-and-clouds-siggraph-2018-barill-et-al.pdf`), Jacobson et al. 2013 (`robust-inside-outside-segmentation-using-generalized-winding-numbers-siggraph-2013-jacobson-et-al.pdf`), Binysh & Alexander 2018 (solid angle of space curves).
+
+## van Wijk & Cohen 2006 — Visualization of Seifert Surfaces
+- **file:** `vanwijk2006-seifert-surfaces.pdf`
+- **url:** https://webhomes.maths.ed.ac.uk/~v1ranick/papers/vanwijk.pdf (IEEE Trans. Vis. Comput. Graph. 12(4), 485–496, 2006; SeifertView)
+- **doi:** https://doi.org/10.1109/TVCG.2006.83
+- **tags:** `[Seifert, knot, cyclide, repulsive, relaxation, albers, duchamp, willmore]`
+- **summary:** Generates oriented Seifert surfaces and closed inflated two-sided surfaces (genus `g_c = 2 g_s + m - 1`) in which a knot or link is embedded as the dividing boundary, starting from braid words via Seifert's algorithm (disks/ellipsoids connected by twisted bands/tubes). Relaxes both the knot and surface with scale-normalized Hooke attraction and generalized inverse-power repulsion (`F_r(r/r_a) = K (r/r_a)^{-(2+a)}`, noting high `a` acts like a hard tube around the knot), velocity-clamped step guards against self-intersection, and a "steel rod + flexible rubber sheet" harmonic relaxation of the surface following the repelling knot.
+- **maps_to:** Conceptual basis for embedding knots/links on closed implicit/cyclide Seifert manifolds and relaxing the sheet alongside a repulsive curve (`conformal_seifert_energy.hpp`, `dupin_field.hpp` Willmore sheet coupling `surf_energy_w` / `ball_normal_w`, `knot_lightfield_mc.hpp` `seifert_surface`, and braid demo initialization in `braid_planar_demo.hpp`).
+- **cites / related:** Scharein (KnotPlot) iterative repulsive relaxation; Barill et al. 2018 / Martens et al. 2026 for solid-angle Seifert isosurface extraction (`Omega mod 4pi`).
+
 ---
 
 ## Tag cheat sheet
@@ -436,6 +465,7 @@ Background for `docs/dynamic_mesh_correctness_plan.md` (TODO item 9). Titles and
 | `untangle` | Self-intersection / fold repair |
 | `developable` / `paper-folding` | Flattenable / ruled shells, nets, seams |
 | `willmore` / `conformal` / `fairing` | Conformal curvature flow, Willmore fairing |
+| `rolling-spheres` / `quaternion` | Rolling mean-curvature / circum-spheres; quaternionic Möbius connections |
 | `mobius` / `cross-ratio` / `circle-pattern` | Möbius-invariant deformation (AMAP), discrete conformality by cross ratios |
 | `advection` / `curvature-transport` / `lie-derivative` | Semi-Lagrangian transport (BFECC, MacCormack), pullback of tensors along a flow |
 | `anderson` / `acceleration` / `fixed-point` | Accelerating local-global / projective-dynamics solvers |

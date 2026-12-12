@@ -9,16 +9,25 @@ namespace gaudi {
 namespace vermeer {
 
 // Shared run-harness playback state (Space toggles pause, '.' steps one frame,
-// 'O' OBJ dump, 'C' toggles manual vs auto camera framing).
+// 'O' OBJ dump, 'C' toggles manual vs auto camera framing,
+// 'V' cycles auto-view selector (perceptual sphere vs 3/4 PCA),
+// 'B' toggles running logger bbox mode (decaying vs monotonic),
+// 'S' toggles section-sphere overlay when the demo supports it).
 struct duchamp_playback {
   std::atomic<bool> paused{false};
   bool space_was_down = false;
   bool period_was_down = false;
   bool o_was_down = false;
   bool c_was_down = false;
+  bool v_was_down = false;
+  bool b_was_down = false;
+  bool s_was_down = false;
   std::atomic<bool> step_once{false};
   std::atomic<bool> export_obj_once{false};
   std::atomic<bool> toggle_camera_manual{false};
+  std::atomic<bool> cycle_camera_view_mode{false};
+  std::atomic<bool> toggle_camera_logger_bbox_mode{false};
+  std::atomic<bool> toggle_section_spheres{false};
   bool title_shows_paused = false;
   std::atomic<int> sim_frame{0};
 
@@ -59,6 +68,21 @@ inline void poll_playback_input(duchamp_playback &pb, GLFWwindow *window) {
   if (c_key && !pb.c_was_down)
     pb.toggle_camera_manual = true;
   pb.c_was_down = c_key;
+
+  const bool v_key = glfwGetKey(window, GLFW_KEY_V) == GLFW_PRESS;
+  if (v_key && !pb.v_was_down)
+    pb.cycle_camera_view_mode = true;
+  pb.v_was_down = v_key;
+
+  const bool b_key = glfwGetKey(window, GLFW_KEY_B) == GLFW_PRESS;
+  if (b_key && !pb.b_was_down)
+    pb.toggle_camera_logger_bbox_mode = true;
+  pb.b_was_down = b_key;
+
+  const bool s_key = glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS;
+  if (s_key && !pb.s_was_down)
+    pb.toggle_section_spheres = true;
+  pb.s_was_down = s_key;
 
   const bool paused_now = pb.paused.load();
   if (paused_now != pb.title_shows_paused) {

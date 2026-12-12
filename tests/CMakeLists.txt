@@ -79,6 +79,11 @@ target_link_libraries(amap_tests PRIVATE gaudi::core gaudi::headless)
 gaudi_msvc_disable_parallel_cl_writers(amap_tests)
 add_test(NAME amap_tests COMMAND amap_tests)
 
+add_executable(view_framing_tests view_framing_tests.cpp)
+target_link_libraries(view_framing_tests PRIVATE gaudi::core gaudi::headless)
+gaudi_msvc_disable_parallel_cl_writers(view_framing_tests)
+add_test(NAME view_framing_tests COMMAND view_framing_tests)
+
 # liblombardi tests need access to ext/liblombardi/include
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../../../ext/liblombardi/include)
 

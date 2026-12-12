@@ -96,6 +96,12 @@
 # DOI: https://doi.org/10.1145/3450626.3459759
 # Local: soliman2021-constrained-willmore-surfaces.pdf (fetched 2026-10-06)
 
+# Knöppel, Pinkall, Schröder, Soliman 2023 — Rolling Spheres and the Willmore Energy
+# arXiv: https://arxiv.org/abs/2311.02241
+# PDF: https://arxiv.org/pdf/2311.02241.pdf
+# Alt: https://www.yousufsoliman.com/projects/download/RollingSpheres.pdf
+# Local: knoppel2023-rolling-spheres-willmore.pdf (fetched 2026-11-23)
+
 # Pinkall 1985 — Hopf tori in S^3
 # DOI: https://doi.org/10.1007/BF01389060
 # Course PDF: https://www3.math.tu-berlin.de/geometrie/Lehre/SS12/MathVisII/Pinkall%20-%201985%20-%20Hopf%20tori%20in%20S3.pdf
@@ -216,3 +222,15 @@
 # http://ma.huji.ac.il/~razk/iWeb/My_Site/Publications_files/AESK11.pdf  (local: armon2011-chiral-seed-pods.pdf)
 # Hunt, Ario 2005 — Twist buckling and the foldable cylinder: an exercise in origami (Int. J. Non-Linear Mech. 40, 833–843)
 # https://doi.org/10.1016/j.ijnonlinmec.2004.08.011
+
+# Martens, Trettner, Bessmeltsev 2026 — The Antipodal Method: Fast, Accurate, and Robust 3D Generalized Winding Numbers (ACM TOG 45(4), Article 43 / SIGGRAPH 2026)
+# Project: https://cedricmartens.com/publications/antipodal_wn
+# DOI: https://doi.org/10.1145/3811323
+# arXiv: https://arxiv.org/pdf/2605.01536
+# Code: https://github.com/MartensCedric/antipodal
+# Local: martens2026-antipodal-wn.pdf (fetched 2026-12-04)
+
+# van Wijk & Cohen 2006 — Visualization of Seifert Surfaces (IEEE TVCG 12(4), 485–496; SeifertView)
+# DOI: https://doi.org/10.1109/TVCG.2006.83
+# PDF: https://webhomes.maths.ed.ac.uk/~v1ranick/papers/vanwijk.pdf
+# Local: vanwijk2006-seifert-surfaces.pdf (fetched 2026-12-09)

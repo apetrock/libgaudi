@@ -5,6 +5,7 @@
 #include "gaudi/vec_addendum.h"
 
 #include "rod.hpp"
+#include "isotopy_guard.hpp"
 
 // #include "subdivide.hpp"
 
@@ -326,11 +327,44 @@ public:
       real l = (q1 - q0).norm();
       if (l > _Cs) {
         split_edge(ci);
+        const CornerId cnew = __R->next(ci);
+        if (cnew >= 0 && jn >= 0 && cnew != ci && cnew != jn) {
+          const int excl[3] = {static_cast<int>(ci), static_cast<int>(cnew),
+                               static_cast<int>(jn)};
+          if (rod_triangle_pierces_any_edge(*__R, __R->x()[ci], __R->x()[cnew],
+                                            __R->x()[jn], excl, 3)) {
+            __R->x()[cnew] = real(0.5) * (__R->x()[ci] + __R->x()[jn]);
+          }
+        }
       }
       //std::cout << l << " " << _Cc << std::endl;
       if (l < _Cc && jp > -1) {
-        //std::cout << "collapsing: " << ci << std::endl;
-        collapse_edge(ci);
+        const CornerId jnn = __R->next(jn);
+        const CornerId jpp = __R->prev(jp);
+        const bool loop_ok =
+            (jnn >= 0 && jpp >= 0 && jnn != jp && jnn != ci && jpp != jn);
+        bool safe_collapse = loop_ok;
+        if (safe_collapse) {
+          const vec3 &xp = __R->x()[jp];
+          const vec3 &xc = __R->x()[ci];
+          const vec3 &xn = __R->x()[jn];
+          const vec3 x_mid = real(0.5) * (xp + xn);
+          const int excl1[3] = {static_cast<int>(jp), static_cast<int>(ci),
+                                static_cast<int>(jn)};
+          if (rod_triangle_pierces_any_edge(*__R, xp, xc, xn, excl1, 3)) {
+            safe_collapse = false;
+          } else {
+            const int excl2[4] = {static_cast<int>(jp), static_cast<int>(ci),
+                                  static_cast<int>(jn), static_cast<int>(jnn)};
+            if (rod_triangle_pierces_any_edge(*__R, xn, x_mid, __R->x()[jnn],
+                                              excl2, 4)) {
+              safe_collapse = false;
+            }
+          }
+        }
+        if (safe_collapse) {
+          collapse_edge(ci);
+        }
       }
     }
     __R->pack();

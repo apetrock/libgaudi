@@ -618,7 +618,7 @@ correct on general triangulations.
 Sections 11, 13 and 14 are implemented in `include/gaudi/kusama/weingarten.hpp`
 (builders, `weingarten_solver`) and `include/gaudi/hepworth/block/weingarten_gn.hpp`,
 `edge_shape_fair.hpp`, `edge_shape_goals.hpp`; the map and the findings are in
-`docs/cr_curvature_hepworth_plan.md` section 0. Parity with this study
+`docs/archive/cr_curvature_hepworth_plan.md` section 0. Parity with this study
 (`include/gaudi/test/weingarten_tests.hpp`):
 
 | Check | Python | C++ |
@@ -829,7 +829,7 @@ the exponent merit stops at 0.41 there.
 
 ## 17. Constrained position + shape formulation (Engman)
 
-Plan: `docs/kkt_admm_curvature_solver_plan.md` (revised) and the Engman plan.
+Plan: `docs/archive/kkt_admm_curvature_solver_plan.md` (revised) and the Engman plan.
 Code: `include/gaudi/engman/`. Every row in `projection_solver` is a penalty
 (projection rows `w (A q - p)`, Gauss-Newton rows `w r(q)`), so a solve lands
 on a weighted compromise: the store sits at the blend
@@ -1249,6 +1249,290 @@ Built and tested (16 tests): coordinates, the group, sigma for the torus and
 its images, membership, curvatures, normalization, the linear fit,
 transvection, log/exp/geodesic, holonomy, tangent basis, corrector. Not wired
 into any row. Plan in TODO item 19. A solver built on it: section 19.
+
+### 18.9 Lie surface of a knot (energy investigation)
+
+**Geometric projection (not Hepworth `projection_solver`).** A knot `γ`
+lifts to contact pencils `L(s)=span{P,Π}` in the Lie quadric. A *connected
+section* `S(s)=κ(s) P + Π` is the first discrete proxy for “project the knot
+into a connected family of geodesics / spheres on an isotropic coverage
+surface `M`”: the envelope of `{S(s)}` is the candidate `M` (canal when `κ`
+is a tube curvature). Knöppel–Pinkall–Schröder–Soliman 2023 (*Rolling
+Spheres and the Willmore Energy*, `knoppel2023-rolling-spheres-willmore.pdf`)
+reads Willmore as curvature of rolling the mean-curvature sphere congruence —
+fairing native to that sphere family. Crane repulsive curves / TP is only the
+`κ=0` sanity slice of the pencil barrier, not the design target (avoid
+re-deriving that paper’s Sobolev + Barnes–Hut + multigrid bag).
+
+**Three-term functional** (`scripts/sympy/lie_contact_lift_energy.py`):
+
+```
+E = w_fair E_fair + w_bar E_bar + w_ss E_ss
+```
+
+- `E_fair`: `‖rigid_log(g_ij)‖_F^p` with `g=lie_rigid` carrying `(x,N)_i→(x,N)_j`
+  (contact-frame fairing; no penetration barrier).
+- `E_bar`: `(ε² + |⟨S_i,P_j⟩/⟨P_i,P_j⟩|²)^{p/2}` — blows as `|1/R_TP|→∞`;
+  at `κ≡0` equals classical `|1/R_TP|^p` (pair identity to 1e-14).
+- `E_ss`: `(ε + |⟨S_i,S_j⟩|)^{-p}` — blows at oriented contact; at `κ≡0` is
+  plane–plane, **not** TP.
+
+**Probe results (sympy `--probes`).** Near-colliding circles: `E_bar` rises
+monotone as the gap shrinks (1.0→0.2→0.05); `E_fair` falls (not a barrier).
+Finite difference: separating lowers `E_bar+E_ss`, approaching raises it.
+Unit circle + `κ=1` (inward): all `S_i` coincide — oriented contact
+`⟨S_i,S_j⟩=0`, so `E_ss` blows up. That is the **singularity the barrier is
+for**, not a failed test (same as putting three spheres exactly on top of
+each other). `E_bar→0` there because each point lies on that common sphere
+(ratio vanishes). Envelope centers at `κ=1` collapse to the origin; at
+`κ=2` they form a circle of radius 1/2.
+
+**Flow probes (`--flow`).** Away from the singularity the barrier *opens*
+collisions under plain FD gradient descent on vertices (two-component
+`n0` skip so cross terms are always included):
+
+- `κ=0` bar-only (`w_ss=0`): gap 0.20→1.04, E drops. (`w_ss>0` at `κ=0` is
+  singular when parallel planes share a normal — `⟨Π,Π⟩=0` — same contact
+  singularity, not a failed gauge.)
+- `κ=2` outward canal (`w_fair/bar/ss`): gap 0.25→0.82, E 1031→551,
+  `min|⟨S,S⟩|` stays O(10⁻²)–O(10⁻¹). Primary non-singular untangle probe.
+- Joint-`κ` near-circles (`--flow`): gap 0.25→0.99, E↓, mean `κ` 2→1.1,
+  stays off contact.
+- Hopf link joint-`κ` (true xz/xy Hopf, Lk≈−1): E 1074→450, linking holds
+  (−1.10→−1.10), `min|⟨S,S⟩|` stays O(1), gap 1.0→0.73 (linked pair cannot
+  fully separate — expected). Radius ~1→0.90.
+
+**Globality ablation (`--ablate`).** Paired TP-slice (`κ=0`, `w_bar` only)
+vs joint `(x,κ)` (`w_bar+w_ss`, free `κ`) on shared starts/dt:
+
+- Hooked unlinked circles: TP gap 0.44→0.47; Lie 0.44→0.65.
+- Tight coil unknot: Lie flattens `std(z)` more (0.084→0.066 vs 0.078).
+- Basin census (6 random hooks): TP success 1/6, Lie 6/6 (gap +25%).
+- Homotopy barrier on linear `γ` path: relative barrier not lower for Lie
+  (diagnostic — scales differ; the win is basins/flow, not that path).
+
+**Unification checkpoint.** Section DOFs show **wider basins** than TP-slice
+on hooked starts (not “no minima”). Dense C++ `E_bar`/`E_ss`+`∇κ` landed;
+then `lie_sphere_tree` (6D cov on null `S`), η-aware contact MAC (AABB
+half-width of `⟨Ŝ_q,·⟩`), and analytic `∇x`/`∇κ` gather on the walk
+(`lie_lift_grads_bh`) — joint descent opens gaps at `θ=0.5`. `E_fair` and
+higher moments landed (`Q_S`/`Q_P`; far `E_ss` monopole+`½φ''`; far `E_bar`
+Hessian quad on the pencil ratio). Vermeer demo:
+`duchamp/lie_contact_lift_demo.hpp` / `vermeer_lie_contact_lift_demo`
+(near circles + Hopf joint-`κ` flow).
+
+**Möbius cut (2026-11-24).** The barrier story that matches sphere language
+is O'Hara / Kusner–Sullivan Möbius energy (Doyle–Schramm cosine form with
+conformal angle of the two circles through `{x,y}`), not the ad-hoc
+`E_ss` pairing. First cut: dense polygonal KS
+`Σ (1/|p_i−p_j|² − 1/d²) w_i w_j` in `scripts/sympy/mobius_knot_energy.py`
+and `albers/mobius_knot_energy.hpp` — near-collision rises, FD flow opens
+gap. Round circle ⇒ cosine form ~0 (minimizer). Analytic `∇` of the KS
+sum (chord + arc + weight terms) matches FD; plain descent opens gaps.
+O'Hara's continuum form subtracts `1/D_γ²` (shorter arc length along the
+knot); Doyle–Schramm replaces that path integral by a bounded integrand
+from the conformal angle / `∂_s∂_t log G`. Dense KS is the polygonal
+discretization of the former; BH on the chord term alone does not carry
+the arc counterterm (that is a 1D circular sum). `lie_sphere_tree`
+reserved for later BH on sphere reps of a true contact kernel.
+
+### 18.9.1 Autopsy of the three-term cut
+
+Constant-radius tubes (and any parallel transform of the point-sphere
+curve) are Lie transformations, so every Lie-invariant energy on them
+equals the Möbius energy exactly — that is why an “outside canal” of
+fixed `r` looked idle. A curvature-dependent adjoint lift
+`Σ = θ π(K,N) + κ p(K)` (radius `θ/κ` along the Frenet normal; `K` a
+geodesic of the canal) is the object that can differ. Naive `E_ss`
+misses both the speed normalization `|Σ'(s)||Σ'(t)|` (so it is not
+geometric in the scale of `S`) and the `−½ ∂_s∂_t log G` diagonal cancel
+(so near-diagonal pairs dominate as a local function of `κ,τ`). `E_bar`
+at `κ=0` is only the `N`-component of the tangent-point kernel
+(`2|N·d|/|d|²`), not full TP. `E_fair` is local smoothing with no
+counterpart in Möbius / `E_L`.
+
+**Adjoint energy (reference design).** On a spacelike sphere curve,
+Doyle–Schramm moved to `R^{4,2}` with `G = −⟨Σ(s),Σ(t)⟩` gives a
+Lie-invariant `E_L`; on point spheres it is Möbius energy minus 4. On
+the adjoint lift that is `E_{A,θ}`. It barriers oriented contact of
+adjoint spheres (knot type of the *centers*), not self-crossings of `K`
+— so the usable hybrid is `E_{A,θ} + λ E_{A,0}` with `λ>0`. Admissible
+`θ` is small on ordinary knots (Clifford `√2−1` is too large for a
+trefoil). Related cousins (not first cuts here): Lie thickness /
+first-contact `θ*`, covering-sphere / medial `R(s,ν)^{-q}` (circle unique
+minimizer, `q→∞` → ropelength), geodesic chord-sphere `E_N` (Doyle–Schramm
+with `T` replaced by `N`), and the least-squares residual form
+`E_β` (`½|N_s − R_d N_t|² + λ ½|T_s + R_d T_t|²` over `|d|^β`,
+`2≤β<3`) which is LM / `JᵀJ`-friendly.
+
+### 18.9.2 Contact energy in Lie space ≈ TP, not a higher-D knot
+
+Barnes–Hut on a tree of fitted Lie spheres that minimizes a contact
+kernel is tangent-point energy (or its medial / first-contact cousins)
+written in conformal coordinates: the knot still lives in `R³`;
+`R^{4,2}` is the register where “how close to contact” is
+`⟨σ,τ⟩`. It is not TP of a curve in ambient `R^{4,2}`, and it is not
+Möbius-on-adjoint. The η-aware MAC on `lie_sphere_tree` is the right
+multipole *once* the kernel is a true contact / TP energy; it does not
+rescue un-normalized `E_ss`.
+
+### 18.9.3 Lie Gagliardo metric (the fractional lever)
+
+Repulsive Curves teaches that the **preconditioner shapes the flow more
+than the coordinates**. Local Dirichlet `∫|Σ'|²` on a sphere curve is
+integer-order (Willmore / elastic cousins). The nonlocal Riesz density
+built from the Lie product is fractional. Put the Lie-invariant measure
+
+```
+dμ = |σ'(s)| |σ'(t)| / |⟨σ(s), σ(t)⟩|  ds dt
+```
+
+into the Gagliardo slot
+
+```
+B(u,u) = ∬ |u(s) − u(t)|² dμ
+```
+
+- On the curve of **point spheres** (`σ = p(K)`), `B` is the Douglas
+  integral: the `H^{1/2}` seminorm, Dirichlet energy of the harmonic
+  extension into a disk — conformally invariant.
+- Applying `B` to derivatives (as Repulsive Curves does) yields a
+  **Lie-invariant `H^{3/2}`** metric: same order as Möbius energy and
+  TP with `(α,β)=(2,4)`, but the Euclidean chord `|x−y|²` is replaced by
+  the Minkowski interval between spheres (`|Δc|² − Δr²`). Mismatched
+  radii couple differently; as spheres approach contact the interval
+  goes null and the **metric itself stiffens**, not only the energy.
+- Pullback through a higher jet (adjoint `Σ(K)` depends on `K''`) adds
+  higher-order pieces on `K` (heuristic `H^{7/2}` weight on the `θ`
+  part) — same story as “fractional on the lift, push forward to the
+  knot.”
+
+`O(4,2)` acts on this kernel; Euclidean RC is the point-sphere special
+case. Soft relaxation: let spheres move freely in Lie space with only a
+penalty / AL pullback toward “covering some knot.” The Lie contact
+barrier still protects the topology of the curve of centers while the
+path can go around barriers that trap the hard-constrained lift. No
+guarantee of better minima — empirical.
+
+### 18.9.4 Next experiment (first step)
+
+Same energy, same starts, two preconditioners only; score distinct
+minima / success rate / near-contact path:
+
+1. Euclidean Repulsive-Curves Gagliardo on `K`.
+2. Lie-kernel `B` on the **point-sphere** lift (sanity: should track RC
+   closely away from contact; diverge when radii / near-null pairs
+   matter).
+
+Energy for the first pass: dense Möbius / KS already in-tree (or the
+residual `E_β` chord form if LM is easier). Soft free-`σ` + pullback is
+the **second** experiment, not the first. Adjoint `E_{A,θ}` stays a
+probe / check suite (circle = 0, tube invariance, `θ=0` ↔ Möbius−4),
+not the production energy until the metric A/B is read. Still open:
+canal coherence, envelope `M`, BH only after the kernel is settled.
+
+**Python A/B** (`scripts/sympy/lie_gagliardo_ab.py`, 2026-11-24). Assembles
+Douglas `H^{1/2}` graph Laplacians from `μ_eucl = w_i w_j/|x_i−x_j|²` and
+`μ_lie = w_i w_j/|⟨σ_i,σ_j⟩|`, solves `A δ = ∇E_Möbius`, steps `−δ`.
+Identity: `⟨p(x),p(y)⟩ = −½|x−y|²` ⇒ `μ_lie = 2 μ_eucl` on point spheres;
+flows match with `dt_lie = 2 dt_eucl`. Variable radii break the ratio and
+split the paths. Optional `--order 1.5` uses `Dᵀ A D`. Run `--probes` /
+`--ab` (hooked basin census).
+
+**Adjoint lift A/B** (same script, `--adjoint`). Discrete Frenet `(κ,N)` from
+the circumcircle of three consecutive verts; projective
+`Σ = θ π(K,N) + κ p(K)` (`θ=0.1` default). Unit circle: `κ=1`, `N` inward,
+`min|⟨Σ,Σ⟩|>0`. Adjoint breaks `μ_lie = 2 μ_eucl` and splits the Möbius
+flow from Euclid at the same `dt` (`|Δx|/|x| ~ 3%` on bent near-circles;
+hooked census still 6/6 both, with smaller gap openings under Lie-adjoint).
+Contact reject if a trial step makes `min|⟨Σ,Σ⟩|≤0`.
+
+**Soft free-σ** (same script, `--soft`). State `(x, c, r)` with
+`σ=lie_sphere(c,r)` on the quadric; init from the adjoint. Energy
+`w_m E_Möbius + w_c E_contact + w_t E_target + w_p E_inc + w_f E_fair`,
+where `E_contact = Σ w_i w_j/(|⟨σ_i,σ_j⟩|+ε)`, `E_target` pulls to the
+live adjoint, and incidence is projected exactly (`|r|=|c−x|`) after
+each σ/x step so covering stays hard while centers are free. Strong
+`w_t` restores a perturbed σ to the adjoint; joint flow opens gaps and
+lowers Möbius; weak `w_t` lets σ drift (`drift~1`) with `gmin` held.
+Hooked census: soft often opens gaps farther than hard-adjoint Lie
+metric (e.g. 0.37→0.84 vs 0.37→0.75).
+
+**Contact as primary energy** (same script, `--contact`). Chord-sphere
+residual (Doyle–Schramm on Frenet `N`):
+
+  `E = Σ (½|N_i − R_d N_j|² [+ λ ½|T_i + R_d T_j|²]) / |d|^β · w_i w_j`
+
+Circle ⇒ 0; rises as gaps shrink; β=2.5 near/far ratio > β=2; Lie-adjoint
+metric flow opens gaps and lowers `E_N`. Paths diverge from Möbius-primary
+under the same metric (`|Δx|/|x|~3%`). Soft contact-primary (`w_m≪w_c`)
+lowers `E_contact` and opens gaps with covering held.
+
+**C++ (reuses existing sphere-cloud BH).** Dense chord residual
+`albers/chord_contact_energy.hpp`. Soft contact on any sphere cloud
+`albers/lie_sphere_contact_energy.hpp`: dense + Barnes–Hut via the same
+`lie_sphere_tree` / η-MAC / `lie_lift_ss_far` quadrupole as the old `E_ss`
+(not a new tree). Adjoint helper `lie_adjoint_spheres`. Tests: circle≈0,
+gap rise, `bh_eps=0` exact, `bh_eps=0.5` within 15%.
+
+**Gradient flow (C++).** FD ∇ + Armijo step for chord residual
+(`chord_contact_grad_fd` / `chord_contact_flow_step`) and adjoint soft
+contact (`lie_adjoint_contact_grad_fd` / `lie_adjoint_contact_flow_step`);
+both open gaps and lower E in `lie_sphere_tests`.
+
+**Analytic / BH force gather on free `(c,r)`.** Dense
+`lie_sphere_contact_grads_dense` matches FD; BH
+`lie_sphere_contact_grads_bh` reuses `lie_lift_ss_far_dS` (`bh_eps=0`
+exact). Helpers `lie_dsphere_dc` / `lie_dsphere_dr`.
+
+**Joint soft-σ (C++).** `albers/lie_soft_sigma_energy.hpp`: state
+`(x,c,r)`, energy `w_m E_Möbius + w_c E_contact + w_t E_target + w_p E_inc
++ w_f E_fair`, incidence projection, alternating σ / x Armijo step with
+Douglas Lie `H^{1/2}` search direction on the covering. Strong `w_t`
+restores a perturbed σ; joint flow opens gaps (0.30→0.77) and lowers
+Möbius.
+
+**Vermeer.** `duchamp/lie_contact_lift_demo.hpp` +
+`projects/vermeer_lie_contact_lift_demo`: `energy` switch
+`soft_sigma` (default, free covering spheres drawn) |
+`three_term` (legacy BH canal). Presets
+`k_lie_contact_lift_soft_near` / `_soft_hopf` /
+`k_lie_contact_lift_three_term_near` / `_hopf`; active =
+soft near-circles. Soft-σ / three-term mixes are experiments; the
+production kernel below supersedes them as the TP-in-Lie objective.
+
+### 18.9.5 Joint LS: TP in Lie space (`lie_tp_joint_ls.py`)
+
+State `(K, k)` with canal section `Σ_k = k\,p(K)+\pi(K,N)` (geodesic hold
+by parametrization; free curvature `k(s)`). Chord curvatures
+
+  `κ_N = 2 N_s·d/|d|²`,  `κ_B = 2 B_s·d/|d|²`,
+
+weight `w = |d|^{4−β}|K'_s||K'_t|`, `W_s = Σ_t w`. Exact identity at the
+best fit `k*_s = (Σ_t w κ_N)/W_s`:
+
+  `TP_{2,β} = Σ_s W_s (k*_s)² + Σ_{s,t} w (κ_N−k*_s)² + Σ_{s,t} w κ_B²`
+
+(fit + geodesic + local sphere-size). Energy (optional contact):
+
+  `E = L^{β−4}[ Σ w (κ_N−k_s)² + μ Σ w κ_B² ] + λ Σ w̃ G_k²`
+
+with `G_k = −⟨Σ_k(s),Σ_k(t)⟩ = 1−cos φ` (sphere cut angle) and
+`w̃ = |K'||K'|/|d|²`. `λ=0` and `k=k*` is TP minus nothing extra in the
+pair sum identity; contact replaces the local `∫Wk²` when `λ>0`. Barrier
+is the unfit of one sphere to both strands (fit picks up TP’s `κ_N` wall).
+
+**Probes (2026-11-24):** `G` matches `−⟨Σ,Σ⟩`; unit circle ⇒ fit=geo=contact=0,
+`k*=1`; TP identity to 1e-15; near-circles barrier rises as gap shrinks;
+Armijo flow opens gaps (`lam=0` and `lam>0`); Hopf lowers E with gap held.
+**LM / `JᵀJ`:** residual stack `E=‖r‖²` with
+`r_fit=√(s w)(κ_N−k)`, `r_geo=√(s μ w) κ_B`, `r_G=√(λ w̃) G` (lagged scale
+`s=L^{β−4}`); Levenberg damp on `diag(JᵀJ)`; Armijo on `δ`. Sympy `--lm` /
+C++ `lie_tp_lm_step`; Vermeer `use_lm=true`. **Analytic `∂r/∂k`:** closed
+form; LM hybrid (FD `∂r/∂x`, analytic k-columns); `lie_tp_grad_k` for
+Armijo-k. **BH gather:** point AABB `lie_tp_energy_bh` — far COM monopole
+(mean `k`,`N`); `bh_eps=0` exact; `bh_eps=0.5` ~15% on near-circles.
+Next: envelope `M`; analytic frozen-frame `∂r/∂x`.
 
 ## 19. A Poisson solver in Dupin space (`dupin_poisson.py`)
 
@@ -2928,6 +3212,10 @@ target, which the E3 frame rows can take directly (19.21's spoke targets).
 
 ### 19.23 Chiral curvature drive (`e3_chiral.py`, `chiral_drive.hpp`)
 
+Historical spoke-target path (pre–§19.24 paper-faithful rewrite). Prefer
+§19.24 `chiral_armon` / `quaternionic_chiral.py`: `E_B` on realized `(κ,τ)`
+plus nested `E_S` via `t_eff`, matching Armon Eqs 1–3 — not absolute `|ω−ω̄|`.
+
 Armon's incompatible strip on the E3 net: each vertex's target tensor
 `b = h_ref + k0 w (e+ e+^T - e- e-^T)` (`e+-` at 45 degrees about an axis),
 pinned through the frames' spoke readings in chord form (the `frame_rows`
@@ -2983,3 +3271,410 @@ it; a strong drive against a stiff metric (`w_chiral` 10, `k0` 8,
 `w_chiral_rest` 40, `perturb` 0.05) holds tube and area and roughens the
 wall (0.16 -> 0.89) with the core down (4e-3): surface-scale deformation,
 the regime for oblique folds.
+
+### 19.24 Quaternionic energy epic (loxodrome first)
+
+Energy-first pipeline on E3 vertex quaternions `Y` (TODO item 1): per directed
+edge `ω_e = 2 log(Y_i^{-1} Y_j)` in the Darboux frame `R = [t, b, n]`, with
+tangential split `ω = τ_g l t − κ_n l b + κ_g l n` (19.21 / `darboux_store.py`).
+No energy enters C++ without continuous `E` → discrete residual → sympy CoV →
+Python ADMM → C++ `quaternionic` config.
+
+**Catalog (build order).** Loxodrome (below); chiral seedpod / Armon (19.23);
+Hopf torus; twist bifurcation / pitchfork; Willmore / constrained Willmore;
+surface tension / CMC; Möbius family (AMAP, Bobenko–Schröder `β` / quaternionic
+cross ratio, CETM/LCR, O'Hara, Crane conformal Willmore flow); quaternionic
+Dupin; developability. Instability playground: Michell, Armon, Kresling,
+perversion, Euler/von Kármán, Plateau, pearling, budding, wrinkling, D-cones,
+Mullins–Sekerka, helicoid–catenoid, Möbius knot threshold, Clifford, conformal
+drift, umbilic soft modes, soft elasticity. Related exploration: Lie surface of
+a knot = contact lift `R ⊂ Q ⊂ R^{4,2}` (TODO 23) — not this section's first
+build.
+
+**Möbius family (explore, not position kite).** AMAP edge deviation and
+`E_INV` (Vaxman 2015); discrete Willmore `W = Σ_v(Σ β_e − 2π)` from circle
+angles / quaternionic CR (Bobenko–Schröder 2005); CETM length-cross-ratio class
+(Soliman 2021); O'Hara Möbius energy / Doyle–Schramm cosine form; Crane
+conformal Willmore flow. Position Möbius/kite pruned from the demo path.
+
+**Loxodrome energy** (`quaternionic_loxodrome.py`). Target (spin-2)
+
+```
+ω_bar = l κ₀ [cos 2(α−ψ) t − sin 2(α−ψ) b],
+```
+
+default `ψ = π/4`, so `ω_bar = l κ₀ [sin(2α) t + cos(2α) b]`. Readings:
+`τ_g = κ₀ cos 2(α−ψ)`, `κ_n = κ₀ sin 2(α−ψ)` under `ω = τ_g l t − κ_n l b`.
+Soft energy
+
+```
+E = (1/2) Σ_e |ω_e^{tan} − ω_bar_e|^2 / l_e,   ω^{tan} = (t t^T + b b^T) ω.
+```
+
+Residual `r_e = ω^{tan} − ω_bar`. Lie variation: left-multiply the relative
+quaternion `q ← exp(ε ξ/2) q` (equiv. `Y_i ← Y_i exp(−ε ξ/2)`), so
+`dω/dε = J_l(ω)^{-1} ξ` with the standard left SO(3) Jacobian inverse; then
+`dE = (r/l) · (P dω)` and `dr = P J_l^{-1} dξ`. FD: grad and GN `J` relative
+errors `7e-11` and `1e-8` on a random edge; exact target edge has `|r| ~ 1e-16`.
+
+**Python ADMM** (`e3_loxodrome_admm.py`). Soft loxodrome on edge `ω` plus
+augmented-Lagrangian tangency / unit duals (`λ ← λ + ρ C`, `ρ` capped). Idle
+`κ₀=0` holds the torus; `ψ=π/4`, `κ₀=2` with metric keeps area (no collapse);
+unrealizable `κ₀=20` keeps finite `|C|` and bounded `|λ|`.
+
+**C++** (`quaternionic_config`; `quaternionic_loxodrome.hpp`). Spoke-target
+shortcut rejected. GN residual `loxodrome` with switch
+`loxodrome_target::residual`: `absolute` (B0), `phase` (N1), `hopf` (N2),
+`trace_free` (N3). Companions: `loxodrome.rest` (frame-0 edge lengths;
+pushed only when `w_loxodrome` is on), `w_volume` /
+`enclosed_volume_hold` (soft `V−V0`, independent). Probe:
+`wlox= k0= psi= lwind= loxo=absolute|phase|hopf|trace_free lrest= qvol=`.
+
+**Chart-null A/B** (`e3_loxodrome_nullspace_ab.py`; optional `wvol=`). All four
+variants stay selectable — no crowned residual. First scorecard (no volume
+hold) all lost vol (~18–30%); `E1/E0` is that variant’s own `½|r|²` ratio,
+not shared geometry. Re-run with `wvol=` when comparing shrink.
+
+**Ring shape operator** (2026-11-18). Armon and the writhe cross are energies on `(H, z)`, not on `ω`. Per vertex, `W = Σ (N_j+N_{j+1})/2 ⊗ (e_j × n)`, `S = −sym(P W P)/A`, `b = Fᵀ S F` with `F` the spoke deformation against a rest basis baked from the carried `(x0, N0)`. Outward normals give `κ_θ = −1/r`. FD of the exact differential: rel err `1e-7` (`verify_ring_operator`). Spin column is identically zero. A constant connection target `ω★` is not used: Codazzi's `ω12` varies around a torus, so `ω★ = 0` would not hold one.
+
+Armon: `z̄ = z0 + i k0 z0/|z0|` (flat reference: `i k0 exp(2 i axis)`). `E_S` is `FᵀF − I` with `t_eff`. FD rel err `1e-7` to `1e-9`, idle `|r| = 0`, scale mode `dE/dλ = 0` at `λ = 1`. Strip ADMM (`memory_len` 1 beside the ring metric): narrow `w=0.3` `k0=1` twists (`tw ≈ −0.36`, `|K| ≈ 1.37`, area held); wide `w=1.2` bends the centerline (chord `1.00 → 0.93`, `|H| ≈ 0.47`) with strain about 0.13. The ring Gram alone did not hold a coarse strip; the edge memory row does.
+
+Writhe: `r = √(w A) n · (∇κ₂ × ê(β))`, `ê = cos β e1 + sin β e2`. On a torus at the top of the tube, `|r|(β=0) = 5e-3` and `|r|(β=0.4) = 0.25`. FD rel err `1e-6` (position) and `4e-8` (normal). ADMM on a 12×6 torus: `β=0` keeps the core plane (`rms 2e-6`); `β=0.5` lifts it (`0 → 8e-4`) and the major radius falls `1.00 → 0.86` in two frames.
+
+**Immersion readings** (2026-11-17). Structure energies are `E(x, Y)`.
+Reference-metric Rodrigues `κ = −(N_j−N_i)·t / L0`, `τ = −(N_j−N_i)·b / L0`
+(`L0` baked). Uniform scale leaves `(κ, τ)` fixed, so the tube does not thin
+to meet a curvature target. `E_S` with `t_eff = ℓ √(w_B/w_S)` holds lengths.
+Sympy FD of `∂(κ,τ,α)/∂x` and `∂/∂Y` in `quaternionic_common.py`.
+
+**Armon / chiral energy** (`quaternionic_chiral.py`; paper-faithful). Cite
+`armon2011-chiral-seed-pods.pdf` (Science 2011 Eqs 1–3): flat `ā = I`,
+saddle `b̄ = diag(k0,−k0)` at 45° to the strip axis, and
+
+```
+E = E_S(a − ā; ∼ t) + E_B(b − b̄; ∼ t³).
+```
+
+Discrete on E3 world Darboux (realized immersion readings, **not** absolute
+`|ω − ω̄|` pose — that forced the full saddle and wave-washer):
+
+```
+κ_n = −(ω·b)/L,  τ_g = (ω·t)/L,
+(κ̄, τ̄) = saddle readings of S = k0 (e+e+ᵀ − e−e−ᵀ) at axis ± opening,
+E_B = (1/2) Σ L |(κ_n−κ̄)² + (τ_g−τ̄)²|,
+E_S = (1/2) Σ |(L−L0)/ℓ_hl|²,
+t_eff = ℓ_hl √(w_B / w_S)     # nest `t_eff`; w_B = w_chiral
+```
+
+At `opening=π/4`, `axis=0`: `(κ̄,τ̄)=(k0 sin 2α, k0 cos 2α)`. Sympy CoV /
+FD: grad rel err `~1e-10`, `J` `~1e-8`; exact target `|r|~0`. Historical
+§19.23 spoke-target / absolute-ω path remains for comparison only.
+
+**Python ADMM** (`e3_chiral_admm.py`, strip, `t_eff=0.0375`). Idle `k0=0` holds
+(area 1.35). Narrow `w=0.3` `k0=1`: twist≈1.00, `|K|≈1.00`, `|H|≈0.002`, area
+held (helicoid). Wide `w=1.2`: `|H|≈0.088`, chord↓0.93, twist↓0.80 (helix-ward).
+Unreal `k0=20`: `|λ|` bounded (~4).
+
+**C++** (`quaternionic_chiral.hpp`; `chiral_armon` + `chiral_armon_target`).
+Config: `w_chiral` (= `w_B`), `chiral {k0, angle, opening, t_eff, winding}`.
+`t_eff>0` nests `E_S` with `w_S = w_B (ℓ_hl/t_eff)²`; `t_eff=0` is bend-only
+(caller may use `position.w_length`). Probe:
+`warmon= ak0= aangle= aopen= teff= awind=`.
+
+**Twist bifurcation / pitchfork** (`quaternionic_twist_bifurcation.py`).
+Geometry-aware for E3 (Goriely/Michell local `K`): global dual scalars
+`τ₀`/`τ_c` were bunk (one constant `a` on every edge). Now
+
+```
+a_e = μ τ_{c,e}² (1 − drive²),   V(s) = (a/2) s² + (λ/4) s⁴,
+τ_{c,e} = γ max(ε, ½(|κ_n,i|+|κ_n,j|))   # frozen from start fits
+```
+
+`drive` dimensionless (`|drive|<1` sub, `>1` super). High-curvature edges
+go supercritical first. Channel switch `bifur=`:
+
+| kind | `s` |
+|------|-----|
+| `michell` | `τ_g = (ω·t)/l` |
+| `perversion` | `τ_g` (`gamma` reserved for domain wall) |
+| `von_karman` | `κ_n = (ω·b)/l` |
+| `pearling` | `κ_n − H0_e` (`H0_e = ½(H_i+H_j)` frozen) |
+
+Sympy FD all four kinds. ADMM (`e3_twist_bifurcation_admm.py`) idle / sub /
+super / unreal per kind PASS. C++ `twist_bifurcation` bakes `_tau_c`/`_H0`.
+Probe: `wbifur= bifur= bdrive= mgamma= bmu= blam= bH0=` (legacy
+`tau0=`/`tauc=` → `drive=tau0/tauc`).
+
+**Hopf torus energy** (`quaternionic_hopf.py`). Explicit structure target
+(Pinkall / Clifford spirit; not baked loxodrome N2):
+
+```
+κ_n → H0 + |z| sin 2(α−ψ),   τ_g → |z| cos 2(α−ψ)
+r = l (Δκ_n, Δτ_g),   E = (1/2) Σ |r|² / l
+```
+
+Outer-equator Clifford-style for `R=0.75,r=0.25`: `H0=2.5`, `|z|=1.5`.
+Sympy FD ~`1e-10` / `1e-8`. ADMM (`e3_hopf_admm.py`) idle/drive/unreal.
+C++ `hopf` on `quaternionic_edge_gn` (`hrest` gated on `whopf`). Probe:
+`whopf= H0= zabs= hpsi= hrest=`.
+
+**Willmore + CMC through the Darboux twist pathway.** Same variational
+route as loxodrome (continuous `E` on edge Darboux → residual → CoV with
+`Jl_inv` on `ω_body` → ADMM → C++ GN). Readings use **world** connection
+so they match contact / old shape-space tension:
+
+```
+ω_world = log(Y_j Y_i^{-1}) = R(Y_i) ω_body
+κ_n = −(ω_world·b)/L,   τ_g = (ω_world·t)/L
+```
+
+These are the concrete energies (not spoke targets; not a separate
+curvature store). Behavior target: old `goal_mean_tension` / `|A|` fairing,
+now owned by `Y`.
+
+**Willmore proxy** (`quaternionic_willmore.py`) — discrete `|A|` with pinch
+enum `willmore_pinch` / probe `wpinch=`:
+
+```
+s = √(κ_n²+τ_g²),   E = (1/2) Σ L φ(s)
+huber: φ=½s² (s≤κ_max), else κ_max(s−½κ_max); r = √L κ_max û on the linear branch
+cross: hard CETM/LCR (Soliman) — preferred; LCR rows still open → plain ½s² for now
+```
+
+`κ_max = 1/r_min` (`rmin=`) or explicit `kmax=`. Metric hold is
+`position.w_rest` / `w_volume` (no nest `.rest`). Soft `|A|²` alone does
+**not** send `R/r→√2` — that needs `cross` / conformal lock.
+
+**CMC / surface tension** — **vertex** `H = H_of(fit_vertex_tensor(Y,x))`
+(old `shape.w_tension`), not per-edge `κ_n`:
+
+```
+E = (1/2) Σ A_v (κ_v − κ★)²,   modes constant|mean
+κ = H                                              axis isotropic
+  = H + (1 − 2b) cos(2θ) s disc,  s = sign(H)     axis anisotropic
+```
+disc = √(((s11−s22)/2)² + s12²); k0 is the larger-|κ| principal (Dupin / red).
+
+```
+
+`θ` (`cmcangle=`, `aniso.angle`) is radians off the live larger-|κ|
+principal (Dupin `k0`, red / tight): `κ = H + (1−2b) cos(2θ) s disc` with
+`s = sign(H)` so `θ = 0, b = 0` is that axis. `b` (`cmcb=`) is the share
+across it: `0` along `k0`, `1` across (`k1`), `0.5` the mean. Equal shares,
+or `θ = π/4`, drop the angle and recover `H`. A winding
+(`cmwind=ring:tube[:hand]`) replaces `θ` with the torus loxodrome angle from
+the tube circle. At an umbilic, or when `H ≈ 0` (the two `|κ|` tie), the
+derivative falls back to `∂H`. The ring projection (`cmcproj=1`) lands `H`
+only, and only for `axis = isotropic`. Probe `wcmc=` `cmcmode=` `cmch0=`
+`cmcaxis=` `cmcb=` `cmcangle=` `cmwind=`; pair with `wlength=` / `wvol=` so
+constant `H0` does not shrink. Enclosed volume is its own position metric
+(`position.volume`), not a CMC mode. Bifurcation (`wbifur=`
+`bifur=von_karman|pearling`) is the buckling outlet in the same energy metric.
+
+**Max curvature** (`kappa_max_quat`) — softplus barrier on spoke-mean
+`|κ|_max = |H| + disc`: `e = ½(k_v+k_w) − κ★`,
+`r = √(w A_v) ℓ_hl softplus(β e)/β`, `κ★` from `kmrmin=` (`1/r_min`) or
+`kmkmax=`, sharpness `kmbeta=`. Weight/`β` baked; softplus live (GN refresh
+can walk back into the valley). Spoke average gives under-ceiling neighbors a
+gradient. Jacobian `σ(β e)·½(∂k_v+∂k_w)` through `tensor_dir` on X and Y.
+Sympy/ADMM not done. Probe `wkmax=` `kmrmin=` `kmkmax=` `kmbeta=`.
+
+**Shape memory** (`shape_memory_quat`) — visco-elastic rest chart tensor
+`S★` per vertex (datum). Each frame AMAP-aligns the rest Hopf differential
+into the live chart, then `S★ ← S★ + creep (S − S★)`. Residual by mode
+`full|anisotropy|mean`. Sympy/ADMM not done. Probe `wsmem=` `smode=` `screep=`.
+
+**Dupin** (`quaternionic_dupin.py`, catalog item 8) — continuum energy, not
+a projection stencil (Bobenko–Huhnen-Venedey / principal contact nets):
+
+```
+E_D = (1/2) ∫ ((D_{e1} κ1)² + (D_{e2} κ2)²) dA
+```
+
+Discrete per directed spoke with frozen frame-start principals `(e1,e2)`:
+`r = √(w A_v) (g1 Δκ1, g2 Δκ2)`, `g_i = û·e_i`, `κ_i` from
+`fit_vertex_tensor` + `along`. Residual scale `√(w A_v) ℓ_hl √α` (same
+`√A·ℓ` chart as gradtl / e3_native `sa*hk`). `α = disc² / (disc² + ε²)` is
+frozen with the characteristic (`dumbilic=`; `ε = 0` leaves `α = 1`), so an
+umbilic carries no force and the fade does not push `disc`. `E_D=0` recovers
+discrete Dupin as a critical set. Jacobians by FD on `Y` (as CMC). ADMM:
+`e3_dupin_admm.py`. C++: `dupin_quat`. Probe: `wdupin=` (alias `dupin=`)
+`dchan=` `dumbilic=`.
+
+**Frank** — the angular piece of gradtl, not a second copy of `|∇z|²`:
+
+```
+r = √(w Ā α_i α_j) ℓ_hl  wrap(arg z_i − arg z_j − 2φ)
+α = disc² / (disc² + ε²),   frozen at the frame start
+```
+
+`φ = relative_turn` is frozen in the Jacobian, as in gradtl. The magnitude
+`|z_i − z_j|` is not in the residual, so the lines are smoothed and not
+pulled down. `ε` is `fumbilic=`. Weight `wfrank=`. C++: `frank_quat`.
+Sympy CoV and the ADMM pass are not done yet.
+
+**Traceless Dirichlet / gradtl** (`quaternionic_gradtl.py`) — the CR-style
+\(H^1\) fairing term Willmore/Dupin/CMC do not supply:
+
+```
+E_z = (1/2) ∫ |∇z|² dA,   z = ½(s11−s22)+i s12
+r = √(w Ā_ij) ℓ_hl (z_i − e^{2iφ} z_j),   φ = relative_turn
+```
+
+Analytic GN Jacobian (freeze φ and spoke `(t,b,L,nb)`; chain
+`d(T,B,N)/dY → dM,drhs → dz`). No runtime FD. ADMM:
+`e3_gradtl_admm.py`. C++: `gradtl_quat`. Probe: `wgradtl=`.
+
+**Injection gate** (`check_quat_injection.py`, 2026-11-16). Catalog energies
+and the contact net share the same frames `Y`; they disagreed because the
+catalog read a **body** relative rotation against **world** Darboux.
+
+```
+ω_body   = log(Y_i^{-1} Y_j)          # local / left-trivialized
+ω_world  = log(Y_j Y_i^{-1})          # spatial = R(Y_i) ω_body
+dn-chart: k = −(dn·t)/L, τ = −(dn·b)/L   # contact, world (t,b)
+```
+
+Contact lives in world space. Body `ω` dotted into world `(t,b)` was the
+wrong chart (rel RMS Δκ/Δτ: torus 0.68/1.21, sphere 1.61/10.9). **Fixed
+2026-11-16:** catalog + C++ emit `ω_world` against world `(t,b)` — chart
+gate **PASS** (sphere rel ~0.02; torus ~0.06/0.09). Python CoV uses live
+`dω_world/dξ = R Jr_inv(ω_body)`; GN fill freezes `R` and uses
+`R Jl_inv(wb)` / `R Jr_inv(wb)` on the two endpoints. Exact target edge:
+`Y_j = exp(ω̄) Y_i`. FD PASS on loxodrome, chiral, Hopf, Willmore, CMC,
+twist bifurcation, Dupin (spoke residual↔energy; mesh ADMM
+`e3_dupin_admm.py`).
+
+## 20. Cross ratio and triangle shear, as separate projections
+
+Three pieces, composed only by weights. Any weight at 0 leaves that piece off.
+Bend, area, the ring shear, and axis ratio are unchanged.
+
+`cross_ratio_prox.py`: sympy's derivative of `log c` is the wing gradient, and
+sympy's derivative of the triangle area is `((c−a) × n̂)/2` on `b`,
+`(n̂ × (b−a))/2` on `c`, minus both on `a`. The local step keeps both rest
+areas (error `3e-14` at weight 40) and the cross ratio is the soft term:
+`|log c − log(2 c0)|` falls from `0.693` at the rest diamond to `0.407` at
+weight `0.2` and `4.83e-3` at weight `40`.
+
+`triangle_shear_prox.py`: `d/dθ ‖F − R(θ) U‖²` is `-2` times the skew part of
+`Rᵀ F Uᵀ`, so the rotation critical point is the polar. `∂ det / ∂F =
+[[F11, −F10], [−F01, F00]]`. The prox holds `det F = 1` and the stretch is
+soft: the singular-value ratio moves from `1.514` at weight 0 toward `σ`
+(`1.288` at weight 40, `σ = 1.134`).
+
+C++: `cross_ratio_edge`, `triangle_shear`. Every projection row carries an
+ADMM dual (`projection_solver::projection_duals`); Gauss–Newton rows do not.
+The existing `triangle_conformal` row is the shear resistance (`w_conformal`).
+
+## 21. Store-free contact rows as projections
+
+The demo's contact net has no edge store, so the live residuals in
+`contact_net_gn` are the directed tangency, `|Y| - 1`, and the twist gauge
+`(conj(Y0) Y)_z`. Rodrigues is the store mode and is not part of this.
+
+Tangency, before the frame-start offset (`contact_projection.py`, the C++
+`free_tangency`):
+
+```
+T(d, ni, nj) = ni . d / |d| - k |d| / 2
+k = -(nj - ni) . t / L
+```
+
+sympy's Jacobian of `T` matches the directional derivative in
+`contact_net_gn.hpp` to `3e-16`. Under unit normals, with
+`A = (ni + nj) . d`, `B = (nj - ni) . d`, `L2 = |d|^2 - A^2 / |ni + nj|^2`,
+
+```
+T_ij - T_ji = A / |d|
+T_ij + T_ji = B A^2 / (|ni + nj|^2 |d| L2)
+```
+
+The two directions are independent. `T_ij - T_ji` is the mean-normal offset
+and `T_ij + T_ji` carries `k = -B / L2`. One edge is two scalar constraints,
+not one hyperboloid, and not the zero-twist reflection (a triangle mesh
+cannot meet that; MATH.md 19.10).
+
+The local step is the closest `(xi, xj, Yi, Yj)` on both levels. `|Y| = 1`
+and the incoming twist are constraints of that step only: `n(Y)` does not see
+them, and without them the Newton slides off along its kernel when the edge
+is nearly normal to the surface. The midpoint does not move. A feasible
+stencil is a fixed point (drift `1e-12`). A perturbed edge lands with both
+misses under `1e-8`.
+
+The global rows are the two tangency gradients, frozen at the bake, with
+`p = G z*`. Identity rows on the whole stencil overconstrain the frames: each
+vertex is claimed by every incident edge. The frame projection is separate
+and closed form, drop the gauge component of `Y` against `Y0` and normalize.
+
+On an 8 x 4 torus, targets the rest tangencies and rest lengths, positions
+and frames perturbed: one frozen factor and the dual take the tangency RMS
+from `6.2e-2` to `6.3e-3` in 16 iterates, `|Y| - 1` to `4e-4`. Gauss-Newton
+on the same residuals reaches `2.4e-4`, because it rebuilds `J` every
+iterate. The gap is that frozen gradient. Rest is an exact fixed point
+(drift `1e-13`).
+
+C++: `contact_edge_tangency`, `frame_unit_gauge`, `make_contact_projection`.
+`curvature_config::rows`, probe `cnetproj=1`. The default stays the
+Gauss-Newton rows. Both new rows have `gauss_newton() == false`, so they
+take the projection dual.
+
+On a 16 x 8 idle frame (drives off, 8 iterates) the projection rows enter
+the factor at the same stiffness as the Gauss-Newton contact row (9.22
+against 9.26). The frame stays finite. The energy goes 3.99 to 35.7 and the
+tube 0.248 to 0.270, while the Gauss-Newton frame stops on the first ascent
+and stays at the start. The projection is not yet an idle fixed point of the
+global step, so it stays off by default.
+
+## 22. CMC and Armon as projections
+
+The variation is `ring_dir`, the differential of the one-ring shape
+operator. The local step minimizes distance to the live ring on the zero
+set of that variation. `|Y| = 1` and the incoming twist gauge are
+constraints of the Newton, and the quaternion metric is `β = 4` because a
+left step has `|dY|² = |dN|² / 4`.
+
+CMC is one constraint, `H = H★`. Armon is two, `H = H0` and
+`z = z0 + i k0 z0/|z0|`. The metric penalty `E_S` stays in the objective.
+It is not a hard row. This `H` is the trace of the ring operator, the same
+one Armon uses. The Gauss-Newton `cmc` row is still the fit-tensor `H`.
+
+A ring already on its target does not move. A perturbed ring lands:
+`|H − H★|` under `1e-8`, and an Armon target with `k0 = 0.4` lands to
+`1e-16`. The derivative of the shape against `(x, Y)` matches a finite
+difference to `2e-9`.
+
+On an 8×4 torus, one frozen factor and the dual:
+
+- CMC, each ring held at its own `H`: drift `1e-12`.
+- CMC, positions perturbed, target the unperturbed `H`: `|H − H★|` from
+  `0.031` to `0`, area ratio `0.994`.
+- Armon, `k0 = 0`: drift `3e-12`.
+- Armon, `k0 = 0.15`, soft metric weight 4: `|C|` from `0.087` to `0.060`,
+  area ratio `0.76`. A harder `k0 = 0.3` with a weak metric dropped the
+  area below `0.65`, so the metric penalty has to stay in the prox.
+
+C++: `shape_ring_projection`, `make_cmc_projection`, `make_armon_projection`.
+`quaternionic_config::cmc_projection` and `chiral_projection`, probe
+`cmcproj=1` `armonproj=1`. Both default off. `gauss_newton() == false`.
+
+Gradtl is the same idea on the edge residual `z_i − e^{2iφ} z_j`, with `φ`
+and the spoke frozen. One edge lands to `|r| = 2e-7`. It is not a C++ row.
+
+**Willmore proxy.** The residual is the tangential twist,
+`κ_n = −(ω · b) / L`, `τ_g = (ω · t) / L`. The projection drops that part
+of `ω = log(Y_j Y_i^{-1})` and sets `Y_j = exp(ω) Y_i`. A Huber cap scales
+the same part onto `s = κ_max` when the twist is outside the disk. One edge
+lands: `s` from `3.12` to `2e-16`, a twist already normal to the edge does
+not move, and the derivative of `(κ_n, τ_g)` against `Y` matches a finite
+difference to `1e-9`.
+
+On an 8×4 torus the edges share frames. Rebuilding
+`∂(κ_n, τ_g)/∂Y` each iteration and taking the minimum-norm cancellation,
+with positions held, takes `s` from `1.87` to `0.054` in 6 iterations and
+leaves the area unchanged. A state inside a large Huber disk does not move
+(drift `1e-12`). The same cancellation with the Jacobian frozen at the
+start drops once (`1.87` to `1.71`) and then climbs, so it is not a row in
+the solver, whose factor stays frozen. The edge map is in
+`willmore_proj::project_edge`. The Gauss-Newton `willmore_quat` row stays.
+

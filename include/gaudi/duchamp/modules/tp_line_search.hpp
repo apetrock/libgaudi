@@ -9,6 +9,7 @@
 
 #include "gaudi/common.h"
 #include "gaudi/duchamp/demo_log.hpp"
+#include "gaudi/numeric/line_search.hpp"
 
 namespace gaudi {
 namespace duchamp {
@@ -97,126 +98,52 @@ inline tp_line_search_result tp_best_energy_line_search(
   out.E0 = E0;
   out.alpha_quad = alpha0;
   const real amax = std::max(alpha0, real(0));
-  const real E_accept = E0 + std::max(E_tol, real(0.0));
-  const real beta = (cfg.shrink > real(0) && cfg.shrink < real(1))
-                        ? cfg.shrink
-                        : real(0.5);
-  const int n_shrink = std::max(0, cfg.max_backtracks);
-  const int n_refine = std::max(0, cfg.max_refine);
+
+  numeric::line_search_config lcfg;
+  lcfg.method = numeric::line_search_method::bracket_bisect;
+  lcfg.shrink = cfg.shrink;
+  lcfg.max_backtracks = cfg.max_backtracks;
+  lcfg.max_refine = cfg.max_refine;
 
   if (cfg.verbose) {
     demo_log() << "[tp best-E] begin E0=" << E0 << " α0=" << amax
-              << " shrink=" << beta << " backtracks=" << n_shrink
-              << " refine=" << n_refine << std::endl;
+               << " shrink=" << lcfg.shrink
+               << " backtracks=" << std::max(0, lcfg.max_backtracks)
+               << " refine=" << std::max(0, lcfg.max_refine) << std::endl;
   }
 
-  int n_eval = 0;
-  auto probe = [&](real alpha) -> real {
-    const real E1 = eval_E(alpha);
-    ++n_eval;
-    if (cfg.verbose) {
-      demo_log() << "[tp best-E] k=" << (n_eval - 1) << " alpha=" << alpha
-                << " E=" << E1 << " dE=" << (E1 - E0) << std::endl;
-    }
-    return E1;
-  };
-
-  real a = amax;
-  real best_a = real(0);
-  real best_E = E0;
-  bool have_best = false;
-  real lo = real(0);
-  real hi = amax;
-  bool have_lo = false;
-  bool have_hi = false;
-  int geom_evals = 0;
-
-  for (int k = 0; k <= n_shrink; ++k) {
-    if (!(a > real(0)) || !std::isfinite(a))
-      break;
-    const real E = probe(a);
-    ++geom_evals;
-    const bool better =
-        std::isfinite(E) && (!have_best || E < best_E);
-    if (better) {
-      if (have_best && best_a > a) {
-        hi = best_a;
-        have_hi = true;
-      }
-      best_a = a;
-      best_E = E;
-      have_best = true;
-      have_lo = false;
-    } else if (have_best && best_E < E_accept && a < best_a) {
-      lo = a;
-      have_lo = true;
-      break;
-    }
-    const real next = a * beta;
-    if (!(next < a))
-      break;
-    a = next;
+  std::function<void(int, real, real)> on_probe;
+  if (cfg.verbose) {
+    on_probe = [&](int k, real alpha, real E1) {
+      demo_log() << "[tp best-E] k=" << k << " alpha=" << alpha
+                 << " E=" << E1 << " dE=" << (E1 - E0) << std::endl;
+    };
   }
 
-  out.n_backtracks = std::max(0, geom_evals - 1);
-  if (!have_best || !(best_E < E_accept)) {
+  const numeric::line_search_result res = numeric::bracket_bisect_search(
+      E0, amax, eval_E, lcfg, E_tol, on_probe);
+  out.n_backtracks = res.n_backtracks;
+  if (!res.accepted) {
     out.used_fallback = true;
     out.alpha = 0.0;
     out.E_accepted = E0;
     out.peak_delta = 0.0;
     if (cfg.verbose) {
       demo_log() << "[tp best-E] hold α=0 α0=" << amax << " E0=" << E0
-                << " samples=" << n_eval << " (no sample beat E0+tol)"
-                << std::endl;
+                 << " samples=" << res.n_evals
+                 << " (no sample beat E0+tol)" << std::endl;
     }
     return out;
   }
 
-  if (!have_hi)
-    hi = std::max(best_a, amax);
-  if (!have_lo)
-    lo = best_a * beta;
-  if (!(lo < best_a))
-    lo = real(0);
-  if (!(hi > best_a))
-    hi = best_a;
-
-  real aL = lo;
-  real aR = hi;
-  real aM = best_a;
-  real EM = best_E;
-  for (int r = 0; r < n_refine && aR > aL; ++r) {
-    const real gapL = aM - aL;
-    const real gapR = aR - aM;
-    if (!(gapL > real(0)) && !(gapR > real(0)))
-      break;
-    const real aC = (gapL >= gapR) ? real(0.5) * (aL + aM)
-                                   : real(0.5) * (aM + aR);
-    if (!(aC > aL) || !(aC < aR))
-      break;
-    const real EC = probe(aC);
-    const bool c_left = aC < aM;
-    if (std::isfinite(EC) && EC < EM) {
-      if (c_left)
-        aR = aM;
-      else
-        aL = aM;
-      aM = aC;
-      EM = EC;
-    } else if (c_left) {
-      aL = aC;
-    } else {
-      aR = aC;
-    }
-  }
-
-  out.alpha = aM;
-  out.E_accepted = EM;
+  out.alpha = res.alpha;
+  out.E_accepted = res.E_accepted;
   out.peak_delta = out.alpha;
   if (cfg.verbose) {
     demo_log() << "[tp best-E] α*=" << out.alpha << " α0=" << amax
-              << " E0=" << E0 << " E*=" << EM << " dE*=" << (EM - E0)
-              << " samples=" << n_eval << std::endl;
+               << " E0=" << E0 << " E*=" << res.E_accepted
+               << " dE*=" << (res.E_accepted - E0)
+               << " samples=" << res.n_evals << std::endl;
   }
   return out;
 }

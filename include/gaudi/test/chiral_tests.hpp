@@ -61,6 +61,9 @@ inline strip_result run_strip(real width, real k0, int frames = 8, real length =
   hb::projection_solver solver;
   solver.gn_refresh_every = 5;
   solver.gn_backtracks = 8;
+  // The recorded twist is the undualed balance. The projection dual holds the
+  // rest lengths, and then the narrow and wide strips twist alike.
+  solver.projection_duals = false;
   hb::chiral_target spec;
   spec.k0 = k0;
   spec.axis = hb::shear_axis::frame;

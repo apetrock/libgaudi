@@ -264,6 +264,45 @@ vec3 edge_center(const shell &M, CornerId c0, const std::vector<vec3> &x) {
   return edge_vert(M, c0, 0.5, x);
 }
 
+/// A point on edge `v0 -> v1` that follows the surface instead of the chord.
+/// On a curved surface the linear midpoint lies inside it (sagitta about
+/// r phi^2 / 2 for an edge subtending 2 phi), so each split or collapse cut
+/// the tube a little and the mesh shrank. Cubic Bezier through the two ends
+/// with the inner control points taken from the vertex normals (the curved
+/// PN-triangle edge, Vlachos et al. 2001):
+///   b1 = (2 xi + xj - ((xj - xi) . ni) ni) / 3
+///   b2 = (xi + 2 xj - ((xi - xj) . nj) nj) / 3
+/// evaluated at `s`. At `s = 1/2` that is the chord midpoint minus
+/// (w_ij ni + w_ji nj) / 8. Exact for a circle to second order; a plane gives
+/// the chord. The offset is capped at a quarter of the edge so a bad normal
+/// (crease, folded ring) cannot throw the point. Falls back to the chord when
+/// either normal is undefined. Normals are `vert_normal` on the current `x`,
+/// so call it before the topology changes.
+vec3 edge_point_curved(const shell &M, const std::vector<vec3> &x, index_t v0, index_t v1, real s) {
+  const vec3 xi = x[v0], xj = x[v1];
+  const vec3 lin = (real(1) - s) * xi + s * xj;
+  if (!xi.allFinite() || !xj.allFinite())
+    return lin;
+  const vec3 ni = vert_normal(M, vert_id(static_cast<int>(v0)), x);
+  const vec3 nj = vert_normal(M, vert_id(static_cast<int>(v1)), x);
+  if (!(ni.squaredNorm() > real(0.5)) || !(nj.squaredNorm() > real(0.5)))
+    return lin;
+  const vec3 d = xj - xi;
+  const real wi = d.dot(ni), wj = -d.dot(nj);
+  const vec3 b1 = (real(2) * xi + xj - wi * ni) / real(3);
+  const vec3 b2 = (xi + real(2) * xj - wj * nj) / real(3);
+  const real u = real(1) - s;
+  vec3 p = u * u * u * xi + real(3) * u * u * s * b1 + real(3) * u * s * s * b2 + s * s * s * xj;
+  vec3 off = p - lin;
+  const real cap = real(0.25) * d.norm();
+  const real on = off.norm();
+  if (!p.allFinite())
+    return lin;
+  if (on > cap && on > real(0))
+    p = lin + off * (cap / on);
+  return p;
+}
+
 real edge_length(const shell &M, CornerId c0, const std::vector<vec3> &x) {
   CornerId c1 = M.other(c0);
   vec3 x0 = x[M.vert(c0)];

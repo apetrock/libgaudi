@@ -160,29 +160,31 @@ void init_anisotropic_triangle_strain(
 }
 
 /// One `area` row per triangle, holding its area within `band` of its
-/// step-start area.
+/// rest area. Pass `rest_x` (frame-0 / remesh carrier) to bake persistently;
+/// omit it and rest bakes from `x` on first `init_rest` (step-start).
 void init_area(const asawa::shell::shell &shell,
                std::vector<projection_constraint::ptr> &constraints,
                const std::vector<vec3> &x, const std::vector<real> &w,
                std::vector<sim_block::ptr> blocks,
-               area_mode mode = area_mode::rest, area_band band = area_config{}.band) {
+               area_mode mode = area_mode::rest, area_band band = area_config{}.band,
+               const std::vector<vec3> *rest_x = nullptr) {
 
   auto range = shell.get_face_range();
   int i = 0;
   const bool zero = mode == area_mode::zero;
+  const std::vector<vec3> &xr = rest_x && rest_x->size() == x.size() ? *rest_x : x;
   for (auto fi : range) {
     asawa::shell::FaceId fid = asawa::shell::face_id(fi);
     if (shell.fsize(fid) != 3)
       continue;
-    if (asawa::shell::face_area(shell, fid, x) < 1e-8)
+    if (asawa::shell::face_area(shell, fid, xr) < 1e-8)
       continue;
     auto tri = shell.get_tri(fid);
-    constraints.push_back(area::create(std::vector<index_t>({
-                                           tri[0],
-                                           tri[1],
-                                           tri[2],
-                                       }),
-                                       band.lo, band.hi, w[i++], blocks, zero));
+    std::vector<index_t> ids{tri[0], tri[1], tri[2]};
+    if (rest_x && rest_x->size() == x.size())
+      constraints.push_back(area::create(ids, xr, band.lo, band.hi, w[i++], blocks, zero));
+    else
+      constraints.push_back(area::create(ids, band.lo, band.hi, w[i++], blocks, zero));
   }
 }
 
@@ -190,36 +192,46 @@ void init_area(const asawa::shell::shell &shell,
                std::vector<projection_constraint::ptr> &constraints,
                const std::vector<vec3> &x, const real &w,
                std::vector<sim_block::ptr> blocks,
-               area_mode mode = area_mode::rest, area_band band = area_config{}.band) {
+               area_mode mode = area_mode::rest, area_band band = area_config{}.band,
+               const std::vector<vec3> *rest_x = nullptr) {
 
   auto range = shell.get_face_range();
   std::vector<real> ws(range.size(), w);
-  init_area(shell, constraints, x, ws, blocks, mode, band);
+  init_area(shell, constraints, x, ws, blocks, mode, band, rest_x);
 }
 
 void init_area(const asawa::shell::shell &shell,
                std::vector<projection_constraint::ptr> &constraints,
-               const std::vector<vec3> &x, const area_config &cfg,
-               std::vector<sim_block::ptr> blocks, area_mode mode = area_mode::rest) {
-  init_area(shell, constraints, x, cfg.w, std::move(blocks), mode, cfg.band);
+               const std::vector<vec3> &x, const area_config &cfg, const real &w,
+               std::vector<sim_block::ptr> blocks, area_mode mode = area_mode::rest,
+               const std::vector<vec3> *rest_x = nullptr) {
+  const std::vector<vec3> *xr = cfg.rest ? rest_x : nullptr;
+  init_area(shell, constraints, x, w, std::move(blocks), mode, cfg.band, xr);
 }
 
+/// Cotangent bend. Pass `rest_x` to bake the mean-curvature vector from the
+/// carrier (persistent); omit and rest bakes from live `q` on first use.
 void init_bending(const asawa::shell::shell &shell,
                   std::vector<projection_constraint::ptr> &constraints,
                   const std::vector<vec3> &x, const real &w,
-                  std::vector<sim_block::ptr> blocks) {
+                  std::vector<sim_block::ptr> blocks,
+                  const std::vector<vec3> *rest_x = nullptr) {
 
+  const std::vector<vec3> &xr = rest_x && rest_x->size() == x.size() ? *rest_x : x;
   for (int iv = 0; iv < shell.vert_count(); iv++) {
     real A =
-        asawa::shell::vert_area(shell, asawa::shell::vert_id(iv), x);
+        asawa::shell::vert_area(shell, asawa::shell::vert_id(iv), xr);
     if (A < 1e-8)
       continue;
     auto ring = shell.get_one_ring(asawa::shell::vert_id(iv));
     std::vector<index_t> idx(ring.begin(), ring.end());
     idx.insert(idx.begin(), iv);
     std::vector<real> weights =
-        asawa::shell::vert_cotan_weights(shell, asawa::shell::vert_id(iv), x);
-    constraints.push_back(bending::create(idx, weights, w, blocks));
+        asawa::shell::vert_cotan_weights(shell, asawa::shell::vert_id(iv), xr);
+    if (rest_x && rest_x->size() == x.size())
+      constraints.push_back(bending::create(idx, weights, xr, w, blocks));
+    else
+      constraints.push_back(bending::create(idx, weights, w, blocks));
   }
 }
 

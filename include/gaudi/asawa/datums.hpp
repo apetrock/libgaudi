@@ -1,5 +1,6 @@
 #include <cassert>
 #include <cstddef>
+#include <functional>
 #include <type_traits>
 
 #include <iostream>
@@ -111,10 +112,16 @@ public:
       : datum(type), __data(data){};
   virtual ~datum_t(){};
 
+  /// Where a new (split) or surviving (collapse) vertex goes on edge
+  /// `v0 -> v1`, given the data and the shell before the topology changes.
+  /// Empty is the linear mix. Set on the position datum so new points lie on
+  /// the surface instead of the chord (`shell::edge_point_curved`).
+  std::function<TYPE(const shell::shell &, const std::vector<TYPE> &, index_t, index_t, real)> edge_point;
+
   std::vector<TYPE> &data() { return __data; }
   const std::vector<TYPE> &data() const { return __data; }
   std::vector<TYPE> &data_mut() { return __data; }
-  virtual size_t size() { return __data.size(); };
+  virtual size_t size() override { return __data.size(); };
 
   virtual void calc(const shell::shell &M, const index_t &i,
                     const index_t &prim_id, const real &C,
@@ -145,13 +152,14 @@ public:
   virtual void subdivide(const shell::shell &M, //
                          const index_t &i0, const index_t &i1,
                          const index_t &i2, const index_t &i3, //
-                         const real &s, const index_t &source_corner) {
+                         const real &s, const index_t &source_corner) override {
     shell::CornerId c0 = shell::corner_id(source_corner);
     shell::CornerId c1 = M.other(c0);
     if (__type == VERTEX) {
       index_t v0 = M.vert(c0);
       index_t v1 = M.vert(c1);
-      this->__data[i0] = va::mix(s, this->__data[v0], this->__data[v1]);
+      this->__data[i0] = edge_point ? edge_point(M, this->__data, v0, v1, s)
+                                    : va::mix(s, this->__data[v0], this->__data[v1]);
     } else if (__type == EDGE) {
       shell::FaceId f0 = M.face(c0);
       shell::FaceId f1 = M.face(c1);
@@ -167,13 +175,14 @@ public:
 
   /// Called before `collapse_edge(M, i)`. That keeps `vert(other(i))`, so
   /// the edge midpoint goes there.
-  virtual void collapse(const shell::shell &M, const index_t &i) {
+  virtual void collapse(const shell::shell &M, const index_t &i) override {
     shell::CornerId c0 = shell::corner_id(i);
     shell::CornerId c1 = M.other(c0);
     if (__type == VERTEX) {
       index_t v0 = M.vert(c0);
       index_t v1 = M.vert(c1);
-      this->__data[v1] = va::mix(0.5, this->__data[v0], this->__data[v1]);
+      this->__data[v1] = edge_point ? edge_point(M, this->__data, v0, v1, real(0.5))
+                                    : va::mix(0.5, this->__data[v0], this->__data[v1]);
     } else if (__type == EDGE) {
       shell::FaceId f0 = M.face(c0);
       shell::FaceId f1 = M.face(c1);
@@ -191,7 +200,7 @@ public:
                      const index_t &i0, const index_t &i1, //
                      const index_t &i2, const index_t &i3, //
                      const index_t vA0, const index_t vA1, //
-                     const index_t vB0, const index_t vB1) {
+                     const index_t vB0, const index_t vB1) override {
     TYPE tvA0 = this->__data[vA0];
     TYPE tvA1 = this->__data[vA1];
     TYPE tvB0 = this->__data[vB0];
@@ -210,7 +219,7 @@ public:
   };
 
   virtual void calc(const rod::rod &R, const index_t &i, const index_t &prim_id,
-                    const real &C, const std::vector<index_t> &vals) {
+                    const real &C, const std::vector<index_t> &vals) override {
     real iN = 1.0 / real(vals.size());
     TYPE vavg = z::zero<TYPE>();
     for (const auto &iv : vals) {
@@ -250,9 +259,9 @@ public:
       __data.resize(static_cast<size_t>(i) + 1, z::zero<TYPE>());
   }
 
-  virtual void flip(const shell::shell &M, const index_t &i) {}
+  virtual void flip(const shell::shell &M, const index_t &i) override {}
 
-  virtual void do_alloc(const size_t &sz) {
+  virtual void do_alloc(const size_t &sz) override {
     constexpr size_t kMaxDatumAlloc = 1ull << 26;
     if (sz > kMaxDatumAlloc) {
       std::cerr << "datum::do_alloc absurd size sz=" << sz
@@ -263,12 +272,12 @@ public:
     __data.resize(__data.size() + sz, z::zero<TYPE>());
   }
 
-  virtual void do_resize(const size_t &sz) { __data.resize(sz); }
-  virtual void do_map(const index_t i, const index_t it) {
+  virtual void do_resize(const size_t &sz) override { __data.resize(sz); }
+  virtual void do_map(const index_t i, const index_t it) override {
     //__data[i] = __tmp[it];
   }
 
-  virtual void do_permute(const std::vector<index_t> &permute) {
+  virtual void do_permute(const std::vector<index_t> &permute) override {
     std::vector<TYPE> n_data(__data);
     // std::cout << "permute.size(): " << permute.size() << std::endl;
     // std::cout << "__data.size(): " << __data.size() << std::endl;
@@ -294,14 +303,14 @@ public:
   unsigned long operator[](int i) const { return __data[i]; }
   unsigned long &operator[](int i) { return __data[i]; }
 
-  virtual void write(FILE *file) const {
+  virtual void write(FILE *file) const override {
     size_t nData = __data.size();
     size_t e;
     e = fwrite((void *)&nData, sizeof(size_t), 1, file);
     e = fwrite((void *)__data.data(), sizeof(TYPE), nData, file);
   }
 
-  virtual void read(FILE *file) {
+  virtual void read(FILE *file) override {
     size_t nData;
     size_t e;
     e = fread((void *)&nData, sizeof(size_t), 1, file);
@@ -309,7 +318,7 @@ public:
     e = fread((void *)__data.data(), sizeof(TYPE), nData, file);
   }
 
-  virtual void clear() { __data.clear(); }
+  virtual void clear() override { __data.clear(); }
 
   std::vector<TYPE> __data;
   std::vector<TYPE> __tmp;

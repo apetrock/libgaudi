@@ -252,7 +252,7 @@ public:
     //                          Eigen::DiagonalPreconditioner<double>> solver;
     // Eigen::ConjugateGradient<sparmat, Eigen::Lower | Eigen::Upper,
     //                         Eigen::IncompleteCholesky<double>>
-    solver;
+    //                         solver;
 
     solver.compute(A);
 //    std::cout << " solver det: " << solver.determinant() << std::endl;

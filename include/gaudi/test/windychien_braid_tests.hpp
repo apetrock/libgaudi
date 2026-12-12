@@ -370,6 +370,90 @@ GAUDI_TEST(duchamp_braid_sphere_rod_T8_7) {
   GAUDI_EXPECT(open_ends == 0);
 }
 
+GAUDI_TEST(windychien_torus_rational_pretzel_and_alexander) {
+  // 1. Torus generator: T(3, 8) matches catalog T8_3
+  const windychien::braid t38 = windychien::make_torus_braid(3, 8);
+  const windychien::braid cat_t83 = windychien::load_braid("T8_3");
+  GAUDI_EXPECT(t38.strands == 3);
+  GAUDI_EXPECT(t38.word.size() == 16u);
+  GAUDI_EXPECT(windychien::braid_component_count(t38) == 1);
+  GAUDI_EXPECT(windychien::braid_equivalent_invariants(t38, cat_t83));
+  GAUDI_EXPECT(windychien::make_knot({.name = "T(3,8)"}).word == t38.word);
+  GAUDI_EXPECT(windychien::make_knot({.name = "torus", .strands = 3, .frames = 8})
+                   .word == t38.word);
+  // T(4, 6) has gcd(4, 6) == 2 components
+  GAUDI_EXPECT(windychien::braid_component_count(windychien::make_torus_braid(4, 6)) == 2);
+
+  // 2. Rational 2-bridge knots M/N match Rolfsen Alexander polynomials
+  const auto expect_same_knot = [](const windychien::braid &gen,
+                                   const std::string &cat_name) {
+    GAUDI_EXPECT(windychien::braid_component_count(gen) == 1);
+    const windychien::braid cat = windychien::load_braid(cat_name);
+    GAUDI_EXPECT(windychien::braid_equivalent_invariants(gen, cat));
+  };
+  expect_same_knot(windychien::make_rational_braid(3, 2), "3_1");
+  expect_same_knot(windychien::make_rational_braid(5, 2), "4_1");
+  expect_same_knot(windychien::make_rational_braid(7, 2), "5_2");
+  expect_same_knot(windychien::make_rational_braid(9, 2), "6_1");
+  expect_same_knot(windychien::make_rational_braid(11, 4), "6_2");
+  expect_same_knot(windychien::make_rational_braid(17, 2), "10_1");
+  GAUDI_EXPECT(windychien::make_knot({.name = "17/2"}).word ==
+               windychien::make_rational_braid(17, 2).word);
+  GAUDI_EXPECT(
+      windychien::make_knot({.name = "rational", .strands = 9, .frames = 2})
+          .word == windychien::make_rational_braid(9, 2).word);
+
+  // 3. Pretzel knots match catalog entries
+  expect_same_knot(windychien::make_pretzel_braid(3, -3, 2), "8_20");
+  expect_same_knot(windychien::make_pretzel_braid(-2, 3, 5), "10_124");
+  GAUDI_EXPECT(windychien::make_knot({.name = "P(3,-3,2)"}).word ==
+               windychien::make_pretzel_braid(3, -3, 2).word);
+  const windychien::braid p357 = windychien::make_pretzel_braid(3, 5, 7);
+  GAUDI_EXPECT(windychien::braid_component_count(p357) == 1);
+  GAUDI_EXPECT(windychien::braid_determinant(p357) == 71);
+  // Multi-component pretzel link P(4,-6,8) -> 3 linked components
+  const windychien::braid p468 = windychien::make_knot("P(4,-6,8)");
+  GAUDI_EXPECT(windychien::braid_component_count(p468) == 3);
+  GAUDI_EXPECT(
+      windychien::make_knot({.name = "pretzel", .twists = {4, -6, 8}}).word ==
+      p468.word);
+  GAUDI_EXPECT(
+      windychien::make_knot({.name = "pretzel", .twists = {4, -6, 7}})
+          .word == windychien::make_pretzel_braid(4, -6, 7).word);
+  GAUDI_EXPECT(
+      windychien::make_knot({.name = "torus", .strands = 3, .frames = 8, .sign = -1})
+          .word == windychien::make_torus_braid(3, 8, -1).word);
+  GAUDI_EXPECT(
+      windychien::make_knot({.name = "braid", .strands = 3, .word = {-1, 2, -1, 2}})
+          .word == (std::vector<int>{-1, 2, -1, 2}));
+
+  // Unified string parser forms
+  GAUDI_EXPECT(windychien::make_knot("W(4,3)").word ==
+               windychien::make_plain_weave(4, 3).word);
+  GAUDI_EXPECT(windychien::make_knot("R(8,24,3)").word ==
+               windychien::make_random_braid(8, 24, 3).word);
+  GAUDI_EXPECT(windychien::make_knot("T(3,8,1)").word == t38.word);
+  GAUDI_EXPECT(windychien::make_knot("B(3: -1, 2, -1, 2)").word ==
+               (std::vector<int>{-1, 2, -1, 2}));
+
+  // 4. Reduced Burau Alexander polynomial & duplicate detection
+  const windychien::braid k11n42 = windychien::load_braid("K11n42");
+  GAUDI_EXPECT(windychien::braid_alexander_polynomial(k11n42) ==
+               (std::vector<std::int64_t>{1}));
+  const windychien::braid t15_14 = windychien::load_braid("T15_14");
+  GAUDI_EXPECT(windychien::braid_determinant(t15_14) == 15);
+
+  const std::vector<windychien::braid> sample = {
+      windychien::load_braid("3_1"),    windychien::load_braid("5_1"),
+      windychien::load_braid("T5_2"),   windychien::load_braid("10_1"),
+      windychien::load_braid("10_124"), windychien::make_pretzel_braid(-2, 3, 5)};
+  const auto eq_10_1 =
+      windychien::find_equivalent_braids(windychien::make_rational_braid(17, 2), sample);
+  GAUDI_EXPECT(eq_10_1.size() == 1u && eq_10_1[0] == "10_1");
+  const auto dups = windychien::find_catalog_duplicates(sample);
+  GAUDI_EXPECT(dups.size() == 2u);
+}
+
 } // namespace test
 } // namespace gaudi
 

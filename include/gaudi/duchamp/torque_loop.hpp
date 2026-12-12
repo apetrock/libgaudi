@@ -10,15 +10,13 @@
 #include "gaudi/common.h"
 #include "gaudi/duchamp/demo_snapshots.hpp"
 #include "gaudi/duchamp/demo_trait.hpp"
-#include "gaudi/duchamp/field_nodes.hpp"
 #include "gaudi/duchamp/modules/rod_forces.hpp"
 #include "gaudi/geometry_logger.hpp"
+#include "gaudi/hepworth/block/solver_composition.hpp"
 #include "gaudi/hepworth/blocks/rod_position_block.hpp"
 #include "gaudi/hepworth/blocks/rod_quaternion_block.hpp"
 #include "gaudi/hepworth/constraints/bundles.hpp"
-#include "gaudi/hepworth/nodes/block_solver_node.hpp"
 #include "gaudi/hepworth/nodes/solver_builder.hpp"
-#include "liblombardi/graph_context.hpp"
 
 namespace gaudi {
 namespace duchamp {
@@ -165,6 +163,7 @@ public:
       auto tau = compute_pca_curve_torque(*__R, _cfg.eigen_moment);
       return apply_world_space_moment(std::move(tau), _cfg.world_space);
     });
+    _rod_pos->with_force([this]() { return external_forces(); });
 
     const auto &phys = _cfg.physics;
     _config =
@@ -189,21 +188,6 @@ public:
                 .damping(phys.damping)
                 .iterations(phys.iterations)
                 .build();
-
-    _tangent_hf = _graph.create_node<tangent_point_gradient_node>(
-        __R, __Rd, _cfg.tangent_hf);
-    _tangent_lf = _graph.create_node<tangent_point_gradient_node>(
-        __R, __Rd, _cfg.tangent_lf);
-    _curve = _graph.create_node<pca_curve_force_node>(__R, _cfg.curve);
-    _tp_add = _graph.create_node<vec3_junction_node<3>>();
-    _solver_node = _graph.create_node<
-        hepworth::block::block_solver_node<hepworth::block::rod_position_block,
-                                           hepworth::block::rod_quaternion_block>>(
-        _config);
-    _graph.link(_tangent_hf->output(), _tp_add->template input<0>());
-    _graph.link(_tangent_lf->output(), _tp_add->template input<1>());
-    _graph.link(_curve->output(), _tp_add->template input<2>());
-    _graph.link(_tp_add->output(), _solver_node->input_at<0>());
   }
 
   const torque_loop_config &config() const { return _cfg; }
@@ -211,11 +195,26 @@ public:
 
   void step(int frame) {
     (void)frame;
-    _graph.run();
+    hepworth::block::run_solver_step(_config, _solver);
     __Rd->step();
   }
 
 private:
+  static void add_into(std::vector<vec3> &dst, const std::vector<vec3> &src) {
+    if (dst.size() < src.size())
+      dst.resize(src.size(), vec3::Zero());
+    for (size_t i = 0; i < src.size(); ++i)
+      dst[i] += src[i];
+  }
+
+  std::vector<vec3> external_forces() {
+    std::vector<vec3> f(__R->x().size(), vec3::Zero());
+    add_into(f, compute_tangent_point_gradient(*__R, *__Rd, _cfg.tangent_hf));
+    add_into(f, compute_tangent_point_gradient(*__R, *__Rd, _cfg.tangent_lf));
+    add_into(f, compute_pca_curve_force(*__R, _cfg.curve));
+    return f;
+  }
+
   std::vector<vec3> make_torques_local() const {
     const size_t n = __R->u().size();
     const vec3 M(_cfg.local.Mbn, _cfg.local.Mn, _cfg.local.Mt);
@@ -257,14 +256,7 @@ private:
   hepworth::block::block_solver_config<hepworth::block::rod_position_block,
                                          hepworth::block::rod_quaternion_block>
       _config;
-  liblombardi::GraphContext _graph;
-  tangent_point_gradient_node::ptr _tangent_hf;
-  tangent_point_gradient_node::ptr _tangent_lf;
-  pca_curve_force_node::ptr _curve;
-  vec3_junction_node<3>::ptr _tp_add;
-  hepworth::block::block_solver_node<hepworth::block::rod_position_block,
-                                       hepworth::block::rod_quaternion_block>::ptr
-      _solver_node;
+  hepworth::block::projection_solver _solver;
 };
 
 class torque_loop_adapter : public demo_adapter<torque_loop> {

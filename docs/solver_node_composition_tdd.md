@@ -30,7 +30,7 @@ registers those wrappers via `with_block()`, not pinned hepworth block pointers.
 > | `rod_fields.hpp`, `rod_block`, rod bundles | **Planned** |
 > | `shell_block`, scatter nodes, knotted_surface migration | **Later** |
 
-See also: [`field_wrappers_tdd.md`](field_wrappers_tdd.md) for the field layer.
+See also: [`archive/field_wrappers_tdd.md`](archive/field_wrappers_tdd.md) for the field layer.
 
 ### Terminology: two kinds of "block"
 
@@ -751,7 +751,7 @@ GAUDI_TEST(solver_recompute_called) {
 ### Phase 1 — Rod fields
 - [ ] `include/gaudi/duchamp/rod_fields.hpp`
 - [ ] `GAUDI_TEST(rod_field_positions_alias)` (+ velocity, quat channels)
-- [ ] Document in [`field_wrappers_tdd.md`](field_wrappers_tdd.md) rod section
+- [ ] Document in [`archive/field_wrappers_tdd.md`](archive/field_wrappers_tdd.md) rod section
 
 ### Phase 2 — `block_wrapper` + `rod_block`
 - [ ] `hepworth/blocks/block_wrapper.hpp`, `rod_block.hpp`

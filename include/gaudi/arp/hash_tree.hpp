@@ -9,6 +9,7 @@
 #include "gaudi/geometry_logger.hpp"
 #include "gaudi/geometry_types.hpp"
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <iostream>
 #include <optional>
@@ -25,6 +26,32 @@ namespace gaudi {
 namespace arp {
 
 const index_t UNULL = -1;
+
+/// Fixed-capacity stack-resident LIFO buffer with heap spill only beyond InlineCap.
+template <typename T = index_t, int InlineCap = 128>
+struct small_stack {
+  std::array<T, InlineCap> buf;
+  int top = 0;
+  std::vector<T> overflow;
+
+  bool empty() const { return top == 0 && overflow.empty(); }
+  void push_back(T v) {
+    if (top < InlineCap)
+      buf[static_cast<size_t>(top++)] = v;
+    else
+      overflow.push_back(v);
+  }
+  T back() const {
+    return overflow.empty() ? buf[static_cast<size_t>(top - 1)]
+                            : overflow.back();
+  }
+  void pop_back() {
+    if (!overflow.empty())
+      overflow.pop_back();
+    else
+      --top;
+  }
+};
 
 struct radix_tree_node {
   index_t start = UNULL;

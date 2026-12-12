@@ -74,8 +74,7 @@ void traverse_bh_opening(const TREE &tree, index_t query_id,
   if (internal_nodes.empty())
     return;
 
-  std::vector<int> stack;
-  stack.reserve(128);
+  arp::small_stack<int, 128> stack;
   stack.push_back(0);
 
   while (!stack.empty()) {
@@ -106,12 +105,11 @@ void traverse_bh_opening(const TREE &tree, index_t query_id,
     } else {
       const ext::extents_t &e = view.internal_bbox(node_id);
       vec3 de = e[1] - e[0];
-      real V = de[0] * de[1] * de[2];
-      real sc = pow(0.75 * V / M_PI, 1.0 / 3.0);
-      vec3 pj = 0.5 * (e[0] + e[1]);
+      real r = real(0.5) * de.norm();
+      vec3 pj = real(0.5) * (e[0] + e[1]);
       real dc = va::dist(query, pj);
 
-      if (sc < dc * eps) {
+      if (eps > real(0) && dc > r && r < dc * eps) {
         on_far(node_id, query_id, query);
       } else {
         stack.push_back(node.split);

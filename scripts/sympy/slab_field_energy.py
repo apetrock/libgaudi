@@ -1,6 +1,6 @@
 """Slab field energy between Darboux states — symbolic E and grad for codegen.
 
-Variational objective (see docs/divergence_shape_field_bending_tdd.md):
+Variational objective (see docs/archive/divergence_shape_field_bending_tdd.md):
 
   E_bulk = ∫ |∇(ΔD)|² dV + λ_gap ∫ (ΔD)² dV
 

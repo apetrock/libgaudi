@@ -147,6 +147,16 @@ inline void along(const vec3 &s, const frame3 &f, const vec3 &w, real &k, real &
 inline std::complex<real> z_of(const vec3 &s) { return {real(0.5) * (s[0] - s[2]), s[1]}; }
 inline real H_of(const vec3 &s) { return real(0.5) * (s[0] + s[2]); }
 
+/// √α with α = disc² / (disc² + ε²). ε ≤ 0 leaves the row unfaded. disc is
+/// |z| of the shape tensor. Freeze the result with the frame-start tensor so
+/// the fade does not itself push the anisotropy.
+inline real umbilic_scale(real disc, real eps) {
+  if (!(eps > real(0)) || !std::isfinite(eps))
+    return real(1);
+  const real d2 = std::max(disc, real(0)) * std::max(disc, real(0));
+  return std::sqrt(d2 / (d2 + eps * eps));
+}
+
 /// Angle of `fj.T`, carried onto `fi`'s plane by the shortest arc, in `fi`.
 inline real relative_turn(const frame3 &fi, const frame3 &fj) {
   const vec3 c = fj.N.cross(fi.N);

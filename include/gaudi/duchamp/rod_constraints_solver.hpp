@@ -19,13 +19,12 @@
 #include "gaudi/duchamp/utils/sdf.hpp"
 #include "gaudi/geometry_logger.hpp"
 #include "gaudi/geometry_types.hpp"
+#include "gaudi/hepworth/block/solver_composition.hpp"
 #include "gaudi/hepworth/blocks/rod_position_block.hpp"
 #include "gaudi/hepworth/blocks/rod_quaternion_block.hpp"
 #include "gaudi/hepworth/constraints/bundles.hpp"
-#include "gaudi/hepworth/nodes/block_solver_node.hpp"
 #include "gaudi/hepworth/nodes/solver_builder.hpp"
 #include "gaudi/vec_addendum.h"
-#include "liblombardi/graph_context.hpp"
 
 namespace gaudi {
 namespace duchamp {
@@ -112,7 +111,7 @@ inline const rod_constraints_config k_rod_constraints_buckle{
 inline const rod_constraints_config k_rod_constraints_active =
     k_rod_constraints_buckle;
 
-// Graph-based rod constraints demo: force nodes → PD solver (+ Vermeer adapter).
+// Rod constraints demo: plain force fns → with_force → run_solver_step.
 class rod_constraints_solver {
 public:
   using ptr = std::shared_ptr<rod_constraints_solver>;
@@ -141,6 +140,7 @@ public:
       auto tau = compute_pca_curve_torque(*__R, _cfg.eigen_moment);
       return apply_world_space_moment(std::move(tau), _cfg.world_space);
     });
+    _rod_pos->with_force([this]() { return external_forces(); });
 
     const auto &phys = _cfg.physics;
     _config =
@@ -165,25 +165,6 @@ public:
                 .damping(phys.damping)
                 .iterations(phys.iterations)
                 .build();
-
-    _boundary = _graph.create_node<boundary_gradient_node>(
-        __R, __sdf0, __sdf1, _cfg.boundary);
-    _tangent = _graph.create_node<tangent_point_gradient_node>(
-        __R, __Rd, _cfg.tangent);
-    _vortex =
-        _graph.create_node<vortex_force_node>(__R, __Rd, _cfg.vortex);
-    _curve = _graph.create_node<pca_curve_force_node>(__R, _cfg.curve);
-    _add = _graph.create_node<vec3_junction_node<4>>();
-    _solver_node = _graph.create_node<
-        hepworth::block::block_solver_node<hepworth::block::rod_position_block,
-                                           hepworth::block::rod_quaternion_block>>(
-        _config);
-
-    _graph.link(_boundary->output(), _add->template input<0>());
-    _graph.link(_tangent->output(), _add->template input<1>());
-    _graph.link(_vortex->output(), _add->template input<2>());
-    _graph.link(_curve->output(), _add->template input<3>());
-    _graph.link(_add->output(), _solver_node->input_at<0>());
   }
 
   const rod_constraints_config &config() const { return _cfg; }
@@ -193,8 +174,7 @@ public:
   void step(int frame) {
     _frame = frame;
     grow_rod_rest_lengths(*__R, _cfg.grow);
-    _boundary->set_frame(frame);
-    _graph.run();
+    hepworth::block::run_solver_step(_config, _solver);
     __Rd->step();
 #if 1 // draw_frames — flip to 0 to disable
     draw_frames();
@@ -202,6 +182,30 @@ public:
   }
 
 private:
+  static void add_into(std::vector<vec3> &dst, const std::vector<vec3> &src) {
+    if (dst.size() < src.size())
+      dst.resize(src.size(), vec3::Zero());
+    for (size_t i = 0; i < src.size(); ++i)
+      dst[i] += src[i];
+  }
+
+  std::vector<vec3> external_forces() {
+    std::vector<vec3> f(__R->x().size(), vec3::Zero());
+    {
+      const auto sdf = select_rod_sdf(_frame, __sdf0, __sdf1);
+      auto b = compute_boundary_gradients(*__R, *sdf);
+      if (_cfg.boundary.w != 1.0) {
+        for (auto &g : b)
+          g *= _cfg.boundary.w;
+      }
+      add_into(f, b);
+    }
+    add_into(f, compute_tangent_point_gradient(*__R, *__Rd, _cfg.tangent));
+    add_into(f, compute_vortex_force(*__R, *__Rd, _cfg.vortex));
+    add_into(f, compute_pca_curve_force(*__R, _cfg.curve));
+    return f;
+  }
+
   void draw_frames() const {
     const std::vector<vec3> &x = __R->x();
     const std::vector<quat> &u = __R->u();
@@ -269,15 +273,7 @@ private:
   hepworth::block::block_solver_config<hepworth::block::rod_position_block,
                                          hepworth::block::rod_quaternion_block>
       _config;
-  liblombardi::GraphContext _graph;
-  boundary_gradient_node::ptr _boundary;
-  tangent_point_gradient_node::ptr _tangent;
-  vortex_force_node::ptr _vortex;
-  pca_curve_force_node::ptr _curve;
-  vec3_junction_node<4>::ptr _add;
-  hepworth::block::block_solver_node<hepworth::block::rod_position_block,
-                                       hepworth::block::rod_quaternion_block>::ptr
-      _solver_node;
+  hepworth::block::projection_solver _solver;
 };
 
 class rod_constraints_solver_adapter

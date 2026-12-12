@@ -1,6 +1,7 @@
 #pragma once
 
-// Vermeer Duchamp run harness: Space = pause/resume, '.' = one step while paused.
+// Vermeer Duchamp run harness: Space = pause/resume, '.' = one step while paused,
+// 'S' = toggle section spheres (demos that implement it).
 
 #include <memory>
 #include <utility>

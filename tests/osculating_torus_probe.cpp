@@ -114,25 +114,24 @@ int main(int argc, char **argv) {
   if (std::getenv("PROBE_ITS"))
     base.step.iterations = std::atoi(std::getenv("PROBE_ITS"));
   if (std::getenv("PROBE_GAIN"))
-    base.project.osculating_torus.store_gain = std::atof(std::getenv("PROBE_GAIN"));
+    base.position.osculating_torus.store_gain = std::atof(std::getenv("PROBE_GAIN"));
   if (std::getenv("PROBE_TWO"))
-    base.project.osculating_torus.two_ring = std::atof(std::getenv("PROBE_TWO"));
+    base.position.osculating_torus.two_ring = std::atof(std::getenv("PROBE_TWO"));
   if (std::getenv("PROBE_POSE_ITS"))
-    base.project.osculating_torus.iterations = std::atoi(std::getenv("PROBE_POSE_ITS"));
+    base.position.osculating_torus.iterations = std::atoi(std::getenv("PROBE_POSE_ITS"));
   if (std::getenv("PROBE_PRIOR"))
-    base.project.osculating_torus.prior = std::atof(std::getenv("PROBE_PRIOR"));
+    base.position.osculating_torus.prior = std::atof(std::getenv("PROBE_PRIOR"));
   if (std::getenv("PROBE_NO_GROWTH"))
-    base.shape.w_growth = 0.0;
+    base.position.w_flat_growth = 0.0;
   if (std::getenv("PROBE_ALONE")) {
-    base.shape.w_growth = 0.0;
-    base.shape.w_det = 0.0;
+    base.position.w_flat_growth = 0.0;
     base.position.w_bend = 0.0;
   }
-  base.project.osculating_torus.relative = relative;
-  base.project.osculating_torus.closest_point = closest;
+  base.position.osculating_torus.relative = relative;
+  base.position.osculating_torus.closest_point = closest;
   if (const char *v = std::getenv("PROBE_VOLUME")) {
     using gaudi::hepworth::block::ring_volume_mode;
-    auto &vol = base.project.osculating_torus.volume;
+    auto &vol = base.position.osculating_torus.volume;
     vol = {};
     vol.mode = std::string(v) == "off" ? ring_volume_mode::off : ring_volume_mode::corotational;
     if (std::getenv("PROBE_VOLUME_W"))
@@ -145,7 +144,7 @@ int main(int argc, char **argv) {
       vol.foot_weight = std::atof(std::getenv("PROBE_FOOT_W"));
   }
   auto torus = base;
-  torus.project.w_osculating_torus = std::getenv("PROBE_W") ? std::atof(std::getenv("PROBE_W")) : 1.0;
+  torus.position.w_osculating_torus = std::getenv("PROBE_W") ? std::atof(std::getenv("PROBE_W")) : 1.0;
   run("torus", torus, frames);
   return 0;
 }

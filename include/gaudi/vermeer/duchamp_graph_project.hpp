@@ -51,6 +51,12 @@ public:
       }
     }
 
+    if (ctx.scene && ctx.scene->get_camera() && _last_frame) {
+      const float sim_t = static_cast<float>(_last_frame->sim_frame) / 30.0f;
+      _framing.on_capture(*ctx.scene->get_camera(), *_last_frame, sim_t);
+      ctx.scene->sync_camera_uniforms(ctx.queue);
+    }
+
     _pipeline = PipelineT::create(ctx, _scene.mesh_refs(), debug_line_weak_refs({_debug_lines}));
     _pipeline.rebind_pool();
     if (_last_frame)
@@ -66,6 +72,10 @@ public:
 
     if (_playback && _playback->toggle_camera_manual.exchange(false))
       _framing.toggle_manual();
+    if (_playback && _playback->cycle_camera_view_mode.exchange(false))
+      _framing.cycle_view_mode();
+    if (_playback && _playback->toggle_camera_logger_bbox_mode.exchange(false))
+      _framing.toggle_logger_bbox_mode();
 
     const bool live = ctx.scene && ctx.scene->camera_animating();
     if (auto next = _runtime.channel().take_latest(_seen_generation)) {

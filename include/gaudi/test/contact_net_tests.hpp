@@ -8,6 +8,9 @@
 #include "gaudi/asawa/shell/asset_loader.hpp"
 #include "gaudi/asawa/shell/stencil_walker.hpp"
 #include "gaudi/hepworth/block/contact_net_gn.hpp"
+#include "gaudi/hepworth/block/contact_projection.hpp"
+#include "gaudi/hepworth/block/quaternionic_shape_projection.hpp"
+#include "gaudi/hepworth/block/quaternionic_willmore.hpp"
 #include "gaudi/hepworth/block/frame_rows.hpp"
 #include "gaudi/hepworth/block/shell_constraints_init.hpp"
 #include "gaudi/hepworth/block/solver.hpp"
@@ -836,6 +839,126 @@ GAUDI_TEST(e3_net_reaches_shape_targets) {
     else
       GAUDI_EXPECT(e1 < e0);
   }
+}
+
+GAUDI_TEST(contact_edge_projection_lands_on_both_tangencies) {
+  namespace hb = hepworth::block;
+  const vec4 Yi(1, 0, 0, 0);
+  vec4 Yj(0.96, 0.1, 0.2, 0.15);
+  Yj.normalize();
+  const vec3 xi = vec3::Zero();
+  const vec3 xj(0.4, 0.05, 0.02);
+  const vec3 ni = hb::frame_normal(Yi, nullptr);
+  const vec3 nj = hb::frame_normal(Yj, nullptr);
+  const real ci = hb::contact_proj::tangency(xj - xi, ni, nj);
+  const real cj = hb::contact_proj::tangency(xi - xj, nj, ni);
+  const vec3 xi2 = xi + vec3(0.02, -0.03, 0.01);
+  const vec3 xj2 = xj + vec3(-0.01, 0.04, 0.02);
+  vec4 Yi2 = Yi + vec4(0, 0.15, -0.1, 0.05);
+  vec4 Yj2 = Yj + vec4(0.05, -0.1, 0.08, 0.02);
+  Yi2.normalize();
+  Yj2.normalize();
+  hb::contact_proj::Stencil z;
+  z << xi2, xj2, Yi2, Yj2;
+  GAUDI_EXPECT(hb::contact_proj::land_edge(z, ci, cj));
+  const vec3 a = z.segment<3>(0), b = z.segment<3>(3);
+  const vec4 Ya = z.segment<4>(6), Yb = z.segment<4>(10);
+  const vec3 na = hb::frame_normal(Ya, nullptr), nb = hb::frame_normal(Yb, nullptr);
+  const real Ti = hb::contact_proj::tangency(b - a, na, nb) - ci;
+  const real Tj = hb::contact_proj::tangency(a - b, nb, na) - cj;
+  std::printf("  contact edge prox |T| %.3e %.3e |Y| %.3e %.3e\n", Ti, Tj, Ya.norm(), Yb.norm());
+  GAUDI_EXPECT(std::abs(Ti) < real(1e-6) && std::abs(Tj) < real(1e-6));
+  GAUDI_EXPECT(std::abs(Ya.norm() - real(1)) < real(1e-6));
+  GAUDI_EXPECT(std::abs(Yb.norm() - real(1)) < real(1e-6));
+  GAUDI_EXPECT(std::abs(hb::contact_proj::gauge_axis(Yi2).dot(Ya - Yi2)) < real(1e-6));
+  GAUDI_EXPECT(std::abs(hb::contact_proj::gauge_axis(Yj2).dot(Yb - Yj2)) < real(1e-6));
+  const vec3 mid0 = real(0.5) * (xi2 + xj2);
+  const vec3 mid1 = real(0.5) * (a + b);
+  GAUDI_EXPECT((mid1 - mid0).norm() < real(1e-8));
+  hb::contact_proj::Stencil z2 = z;
+  GAUDI_EXPECT(hb::contact_proj::land_edge(z2, ci, cj));
+  GAUDI_EXPECT((z2 - z).norm() < real(1e-8));
+  const vec4 Yu = hb::contact_proj::project_unit_gauge(Yi2 + vec4(0.2, -0.1, 0.05, 0.3), Yi);
+  GAUDI_EXPECT(std::abs(Yu.norm() - real(1)) < real(1e-12));
+  GAUDI_EXPECT(std::abs(hb::contact_proj::gauge_axis(Yi).dot(Yu)) < real(1e-12));
+}
+
+GAUDI_TEST(shape_ring_projection_lands_on_H_and_on_the_armon_target) {
+  using namespace gaudi::hepworth::block;
+  const int m = 6;
+  const real rad = 0.3;
+  shape_proj::ring_pack s;
+  s.xv = vec3::Zero();
+  s.Yv = vec4(1, 0, 0, 0);
+  s.xr.resize(static_cast<size_t>(m));
+  s.Yr.resize(static_cast<size_t>(m));
+  std::vector<vec2> u(static_cast<size_t>(m));
+  const vec3 n(0, 0, 1);
+  vec3 t1, t2;
+  ring_tangent_basis(n, t1, t2);
+  for (int j = 0; j < m; ++j) {
+    const real ang = real(2.0 * M_PI) * static_cast<real>(j) / static_cast<real>(m);
+    s.xr[static_cast<size_t>(j)] = vec3(rad * std::cos(ang), rad * std::sin(ang), real(0.04) * std::cos(2 * ang));
+    const vec3 tilt = real(0.15) * vec3(std::cos(ang), std::sin(ang), 0);
+    vec4 Y(1, real(-0.5) * tilt[0], real(-0.5) * tilt[1], 0);
+    Y.normalize();
+    s.Yr[static_cast<size_t>(j)] = Y;
+    const vec3 spoke = s.xr[static_cast<size_t>(j)] - s.xv;
+    const vec3 sp = spoke - n * n.dot(spoke);
+    u[static_cast<size_t>(j)] = vec2(sp.dot(t1), sp.dot(t2));
+  }
+  std::array<real, 6> vals{};
+  Eigen::MatrixXd G;
+  GAUDI_EXPECT(shape_proj::shape_jacobian(s, u, vals, G));
+  const real H0 = vals[0];
+  shape_proj::ring_pack held = s;
+  GAUDI_EXPECT(shape_proj::project_ring(held, u, {0}, Eigen::VectorXd::Constant(1, H0), 0, 1));
+  GAUDI_EXPECT((shape_proj::pack_ring(held) - shape_proj::pack_ring(s)).norm() < real(1e-6));
+
+  shape_proj::ring_pack bent = s;
+  bent.xr[0][2] += real(0.05);
+  GAUDI_EXPECT(shape_proj::project_ring(bent, u, {0}, Eigen::VectorXd::Constant(1, H0), 0, 1));
+  std::array<real, 6> landed{};
+  GAUDI_EXPECT(shape_proj::shape_jacobian(bent, u, landed, G));
+  std::printf("  shape prox |H-H★| %.3e\n", std::abs(landed[0] - H0));
+  GAUDI_EXPECT(std::abs(landed[0] - H0) < real(1e-6));
+  GAUDI_EXPECT(std::abs(bent.Yv.norm() - real(1)) < real(1e-6));
+
+  const std::complex<real> zt = z_target(std::complex<real>(vals[1], vals[2]), real(0.4), 0);
+  Eigen::VectorXd target(3);
+  target << H0, zt.real(), zt.imag();
+  shape_proj::ring_pack arm = s;
+  GAUDI_EXPECT(shape_proj::project_ring(arm, u, {0, 1, 2}, target, 1, real(0.2)));
+  GAUDI_EXPECT(shape_proj::shape_jacobian(arm, u, landed, G));
+  const real zmiss = std::hypot(landed[1] - zt.real(), landed[2] - zt.imag());
+  std::printf("  armon prox |H-H0| %.3e |z-z̄| %.3e\n", std::abs(landed[0] - H0), zmiss);
+  GAUDI_EXPECT(std::abs(landed[0] - H0) < real(1e-6));
+  GAUDI_EXPECT(zmiss < real(1e-6));
+}
+
+GAUDI_TEST(willmore_edge_projection_kills_the_tangential_twist) {
+  using namespace gaudi::hepworth::block;
+  const vec3 t(1, 0, 0), b(0, 1, 0);
+  const real l = 0.35;
+  const vec4 Yi = vec4(0.9, 0.2, -0.1, 0.3).normalized();
+  const vec4 Yj = vec4(0.8, -0.25, 0.15, 0.4).normalized();
+  const vec4 Yl = willmore_proj::project_edge(Yi, Yj, t, b, l, 0);
+  real kn, tg;
+  loxodrome_detail::darboux_readings(loxodrome_detail::omega_from_YiYj(Yi, Yl), t, b, l, kn, tg);
+  std::printf("  willmore prox s %.3e\n", std::sqrt(kn * kn + tg * tg));
+  GAUDI_EXPECT(std::sqrt(kn * kn + tg * tg) < real(1e-8));
+
+  const vec3 wflat(0, 0, 0.2);
+  const vec4 Yf = quat_ops::qmul(willmore_proj::qexp(wflat), Yi);
+  const vec4 Yf2 = willmore_proj::project_edge(Yi, Yf, t, b, l, 0);
+  GAUDI_EXPECT((Yf2 - Yf).norm() < real(1e-8));
+
+  real kn0, tg0;
+  loxodrome_detail::darboux_readings(loxodrome_detail::omega_from_YiYj(Yi, Yj), t, b, l, kn0, tg0);
+  const real kmax = real(0.5) * std::sqrt(kn0 * kn0 + tg0 * tg0);
+  const vec4 Yh = willmore_proj::project_edge(Yi, Yj, t, b, l, kmax);
+  loxodrome_detail::darboux_readings(loxodrome_detail::omega_from_YiYj(Yi, Yh), t, b, l, kn, tg);
+  GAUDI_EXPECT(std::abs(std::sqrt(kn * kn + tg * tg) - kmax) < real(1e-6));
 }
 
 } // namespace test

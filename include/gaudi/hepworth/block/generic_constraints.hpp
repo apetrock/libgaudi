@@ -38,13 +38,13 @@ public:
     _rest_initialized = true;
   }
 
-  virtual std::string name() { return "pinned"; }
-  virtual void project(const vecX &q, vecX &p) {
+  virtual std::string name() override { return "pinned"; }
+  virtual void project(const vecX &q, vecX &p) override {
     index_t i = this->_ids[0];
     vec3 q0 = _blocks[0]->get_vec3(i, q);
     p.block(_id0, 0, 3, 1) = _w * _p;
   }
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     index_t i = _blocks[0]->get_offset_idx(this->_ids[0]);
     for (int ax = 0; ax < 3; ax++)

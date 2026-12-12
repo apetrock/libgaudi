@@ -10,6 +10,7 @@
 #include "lewitt/debug_line_buffer.hpp"
 #include "lewitt/debug_sphere_buffer.hpp"
 #include "lewitt/debug_torus_buffer.hpp"
+#include "lewitt/debug_tri_buffer.hpp"
 #include "lewitt/geometry_logger.h"
 
 namespace gaudi {
@@ -137,6 +138,28 @@ inline std::vector<std::weak_ptr<lewitt::debug_torus_buffer>>
 debug_torus_weak_refs(
     const std::vector<lewitt::debug_torus_buffer::ptr> &buffers) {
   std::vector<std::weak_ptr<lewitt::debug_torus_buffer>> refs;
+  refs.reserve(buffers.size());
+  for (const auto &buffer : buffers) {
+    refs.push_back(buffer);
+  }
+  return refs;
+}
+
+inline void apply_scene_debug_tris(const std::vector<scene_debug_tri> &src,
+                                   lewitt::debug_tri_buffer &buffer) {
+  std::vector<lewitt::debug_tri_buffer::tri> tris;
+  tris.reserve(src.size());
+  for (const auto &t : src) {
+    tris.push_back(
+        {t.p0, t.p1, t.p2, t.c0, t.c1, t.c2, t.n0, t.n1, t.n2, t.has_normals});
+  }
+  buffer.set_tris(tris);
+}
+
+inline std::vector<std::weak_ptr<lewitt::debug_tri_buffer>>
+debug_tri_weak_refs(
+    const std::vector<lewitt::debug_tri_buffer::ptr> &buffers) {
+  std::vector<std::weak_ptr<lewitt::debug_tri_buffer>> refs;
   refs.reserve(buffers.size());
   for (const auto &buffer : buffers) {
     refs.push_back(buffer);

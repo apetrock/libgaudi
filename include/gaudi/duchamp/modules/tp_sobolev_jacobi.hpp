@@ -46,6 +46,23 @@
 namespace gaudi {
 namespace duchamp {
 
+/// Per-edge Lie-sphere / conformal-Seifert state for building cyclide-derived
+/// fractional Sobolev kernels K_B and K_{B0} consistently on tree and dense levels.
+struct sobolev_edge_kernel_data {
+  bool active = false;
+  bool use_dual_binormal = true;
+  real w_bar = 1.0;
+  real w_ss = 0.05;
+  real p = 3.0;
+  real eps_bar = 1e-4;
+  real eps_ss = 0.25;
+  real scale = 1.0;
+  std::vector<vec3> N;      ///< per-edge Seifert/Dupin normal (unit, perp to T_e)
+  std::vector<vec3> B;      ///< per-edge dual binormal T_e x N_e
+  std::vector<real> kappaN; ///< per-edge section curvature along N_e
+  std::vector<real> kappaB; ///< per-edge section curvature along B_e
+};
+
 namespace sobolev_detail {
 
 inline std::vector<real> sample_masses(const asawa::rod::rod &rod) {
@@ -420,9 +437,15 @@ struct cov_weight_hit {
 };
 
 /// Per-query-edge samples for one frozen pose. `sum` is Σ w, the Jacobi row.
+/// Optional flat CSR representation caches `(target_idx, w/L)` with branchless
+/// indexing into `[leaf_data | node_data]`.
 struct cov_weight_rows {
   std::vector<std::vector<cov_weight_hit>> row;
   std::vector<real> sum;
+  bool csr_ready = false;
+  std::vector<size_t> row_off;
+  std::vector<uint32_t> flat_target;
+  std::vector<real> flat_wdL;
 };
 
 inline void bind_edge_lengths(const edge_table &E, std::vector<real> &ell_b,
@@ -439,12 +462,105 @@ inline void bind_edge_lengths(const edge_table &E, std::vector<real> &ell_b,
   }
 }
 
+inline real cyclide_pair_weight(
+    const edge_table &E, size_t ii, const vec3 &pi, const vec3 &pj,
+    const vec3 &Tj, real lj, int j0, int j1, const std::vector<vec3> &x,
+    calder::Node_Type node_type, real eps_soft, real p_sobolev, bool use_b0,
+    const edge_quad &quad, bool drop_adjacent,
+    const sobolev_edge_kernel_data &kd, const vec3 &Nj_in, const vec3 &Bj_in,
+    real kNj, real kBj) {
+  const real w_base = sample_pair_weight(E, ii, pi, pj, Tj, lj, j0, j1, x,
+                                         node_type, eps_soft, p_sobolev, use_b0,
+                                         quad, drop_adjacent);
+  if (!(w_base > real(0)) || !std::isfinite(w_base))
+    return real(0);
+  if (ii >= kd.N.size() || ii >= kd.B.size() || ii >= kd.kappaN.size() ||
+      ii >= kd.kappaB.size())
+    return w_base;
+
+  vec3 p_j = pj;
+  if (node_type == calder::LEAF)
+    p_j = real(0.5) * (x[static_cast<size_t>(j0)] + x[static_cast<size_t>(j1)]);
+  const vec3 dp = p_j - pi;
+  const real r2_raw = dp.squaredNorm();
+  const real r2 = r2_raw + eps_soft * eps_soft;
+  if (!(r2 > real(0)) || !std::isfinite(r2))
+    return w_base;
+  const real inv_r2 = real(1) / r2;
+  const real eps_b = std::max(kd.eps_bar, real(1e-2));
+  const real eps_b2 = eps_b * eps_b;
+  const real p_c = std::max(kd.p, real(2));
+  const real pm1 = std::max(p_c - real(1), real(0.25));
+  const real pow_exp = real(0.5) * p_c - real(2);
+
+  auto phi2_bar = [&](real rho) -> real {
+    const real r_2 = eps_b2 + rho * rho;
+    return p_c * std::pow(r_2, pow_exp) * (pm1 * rho * rho + eps_b2);
+  };
+  const real phi0 = phi2_bar(real(0));
+
+  const vec3 &Ni = kd.N[ii];
+  const vec3 &Bi = kd.B[ii];
+  const real kNi = kd.kappaN[ii];
+  const real kBi = kd.kappaB[ii];
+  vec3 Nj = Nj_in;
+  vec3 Bj = Bj_in;
+  if (node_type == calder::LEAF) {
+    if (Nj.squaredNorm() > real(1e-24))
+      Nj.normalize();
+    if (Bj.squaredNorm() > real(1e-24))
+      Bj.normalize();
+  }
+
+  const real two_inv_r2 = real(2) * inv_r2;
+  const real rhoTP_N_ij = -two_inv_r2 * Ni.dot(dp);
+  const real rhoTP_N_ji = two_inv_r2 * Nj.dot(dp);
+  real num_bar = phi2_bar(kNi + rhoTP_N_ij) + phi2_bar(kNj + rhoTP_N_ji);
+  real den_bar = phi2_bar(rhoTP_N_ij) + phi2_bar(rhoTP_N_ji);
+  real k_ref = phi2_bar(kNi) + phi2_bar(kNj);
+  if (kd.use_dual_binormal) {
+    const real rhoTP_B_ij = -two_inv_r2 * Bi.dot(dp);
+    const real rhoTP_B_ji = two_inv_r2 * Bj.dot(dp);
+    num_bar += phi2_bar(kBi + rhoTP_B_ij) + phi2_bar(kBj + rhoTP_B_ji);
+    den_bar += phi2_bar(rhoTP_B_ij) + phi2_bar(rhoTP_B_ji);
+    k_ref += phi2_bar(kBi) + phi2_bar(kBj);
+  }
+  const real q_bar = (num_bar + phi0) / (den_bar + k_ref + phi0);
+
+  real q_ss = real(0);
+  if (kd.w_ss > real(0)) {
+    const real eps_ss = std::max(kd.eps_ss, real(1e-3));
+    const real ss_ref = std::pow(eps_ss, -(p_c + real(2)));
+    auto ss_ratio = [&](const vec3 &na, const vec3 &nb, real ka, real kb) -> real {
+      const real sig = real(-0.5) * ka * kb * r2_raw - ka * nb.dot(dp) +
+                       kb * na.dot(dp) + (na.dot(nb) - real(1));
+      const vec3 g_sig = ka * kb * dp + ka * nb - kb * na;
+      const real phi_rel =
+          std::pow(eps_ss + std::abs(sig), -(p_c + real(2))) / ss_ref;
+      const real g_fac = use_b0 ? real(0.5) * (real(1) + g_sig.squaredNorm())
+                                : real(1);
+      return phi_rel * g_fac;
+    };
+    real s_acc = ss_ratio(Ni, Nj, kNi, kNj);
+    if (kd.use_dual_binormal)
+      s_acc = real(0.5) * (s_acc + ss_ratio(Bi, Bj, kBi, kBj));
+    q_ss = (kd.w_ss / std::max(kd.w_bar, real(1e-4))) * s_acc;
+  }
+
+  const real cw = std::max(kd.scale, real(0));
+  const real mod_raw = (real(1) + cw * (q_bar + q_ss)) / (real(1) + cw);
+  const real mod = std::clamp(mod_raw, real(0.5), real(2.5));
+  const real k_out = w_base * mod;
+  return (k_out > real(0) && std::isfinite(k_out)) ? k_out : w_base;
+}
+
 /// Walk once and store w. Later matvecs pyramid φ and multiply.
 inline cov_weight_rows
 build_cov_weights(asawa::rod::rod &rod, const edge_table &E, real p,
                   real l0_abs, real bh_eps, real cone_eps,
                   bool use_tp_k, const arp::edge_cov_tree<2> &cov,
-                  const edge_quad &quad = trapezoid_edge_quad()) {
+                  const edge_quad &quad = trapezoid_edge_quad(),
+                  const sobolev_edge_kernel_data *kdata = nullptr) {
   const size_t n = E.n;
   cov_weight_rows rows;
   rows.row.resize(n);
@@ -459,14 +575,39 @@ build_cov_weights(asawa::rod::rod &rod, const edge_table &E, real p,
   const real eps = std::max(l0_abs, real(1e-12));
   const std::vector<index_t> ids = edge_ordinals(n);
 
-  auto bind = [&ell_b, &T_b, &ep0_b, &ep1_b](const std::vector<index_t> &edge_ids,
-                                             calder::cov_rod_sum &sum) {
+  const bool use_cyc =
+      kdata && kdata->active && kdata->N.size() == n && kdata->B.size() == n &&
+      kdata->kappaN.size() == n && kdata->kappaB.size() == n;
+  std::vector<vec3> ell_N_b, ell_B_b;
+  std::vector<real> ell_kN_b, ell_kB_b;
+  if (use_cyc) {
+    ell_N_b.resize(n);
+    ell_B_b.resize(n);
+    ell_kN_b.resize(n);
+    ell_kB_b.resize(n);
+    for (size_t k = 0; k < n; ++k) {
+      ell_N_b[k] = E.ell[k] * kdata->N[k];
+      ell_B_b[k] = E.ell[k] * kdata->B[k];
+      ell_kN_b[k] = E.ell[k] * kdata->kappaN[k];
+      ell_kB_b[k] = E.ell[k] * kdata->kappaB[k];
+    }
+  }
+
+  auto bind = [&ell_b, &T_b, &ep0_b, &ep1_b, use_cyc, &ell_N_b, &ell_B_b,
+               &ell_kN_b, &ell_kB_b](const std::vector<index_t> &edge_ids,
+                                     calder::cov_rod_sum &sum) {
     sum.bind(calder::scalar_datum::create(edge_ids, ell_b));
     sum.bind(calder::vec3_datum::create(edge_ids, T_b));
     sum.bind(calder::scalar_datum::create(edge_ids, ep0_b));
     sum.bind(calder::scalar_datum::create(edge_ids, ep1_b));
+    if (use_cyc) {
+      sum.bind(calder::vec3_datum::create(edge_ids, ell_N_b));
+      sum.bind(calder::vec3_datum::create(edge_ids, ell_B_b));
+      sum.bind(calder::scalar_datum::create(edge_ids, ell_kN_b));
+      sum.bind(calder::scalar_datum::create(edge_ids, ell_kB_b));
+    }
   };
-  auto kernel = [&E, &rows, &x, &quad, p, eps, use_tp_k](
+  auto kernel = [&E, &rows, &x, &quad, p, eps, use_tp_k, use_cyc, kdata](
                     const index_t i, const index_t j, const vec3 &pi,
                     const vec3 &pj, const std::vector<calder::datum::ptr> &data,
                     calder::Node_Type node_type,
@@ -480,9 +621,23 @@ build_cov_weights(asawa::rod::rod &rod, const edge_table &E, real p,
     const int j1 = static_cast<int>(calder::get_data<real>(node_type, j, 3, data));
     if (!(lj > real(0)))
       return vec3::Zero();
-    const real w = sample_pair_weight(E, ii, pi, pj, Tj, lj, j0, j1, x,
-                                       node_type, eps, p, use_tp_k,
-                                       quad);
+    real w = real(0);
+    if (use_cyc) {
+      const vec3 Nj =
+          calder::get_data<vec3>(node_type, j, 4, data) / lj;
+      const vec3 Bj =
+          calder::get_data<vec3>(node_type, j, 5, data) / lj;
+      const real kNj =
+          calder::get_data<real>(node_type, j, 6, data) / lj;
+      const real kBj =
+          calder::get_data<real>(node_type, j, 7, data) / lj;
+      w = cyclide_pair_weight(E, ii, pi, pj, Tj, lj, j0, j1, x, node_type, eps,
+                              p, use_tp_k, quad, true, *kdata, Nj, Bj, kNj,
+                              kBj);
+    } else {
+      w = sample_pair_weight(E, ii, pi, pj, Tj, lj, j0, j1, x, node_type, eps,
+                             p, use_tp_k, quad);
+    }
     if (!(w > real(0)) || !std::isfinite(w))
       return vec3::Zero();
     // Scalar kernel. ⟨T_I, T_J⟩ enters because B's edge unknown is (Δu/ℓ) T
@@ -514,12 +669,63 @@ struct pyr_mat3 {
   std::vector<mat3> node;
 };
 
-/// Edge table plus the length pyramid. Both are constant for a frozen pose.
+struct flat_merge_op {
+  uint32_t out_idx = 0;
+  uint32_t left_idx = 0;
+  uint32_t right_idx = 0;
+};
+
+/// Edge table plus the length pyramid and O(N) bottom-up merge schedule.
 struct level_frozen {
   edge_table E;
   pyr_real ell;
+  std::vector<flat_merge_op> post_ops;
+  size_t n_leaf = 0;
+  size_t n_internal = 0;
   bool on = false;
 };
+
+inline void add_mass_term(asawa::rod::rod &rod, real alpha_M,
+                          const std::vector<vec3> &u, std::vector<vec3> &out,
+                          const level_frozen *frozen = nullptr) {
+  if (!(alpha_M > real(0)))
+    return;
+  const size_t n = std::min(u.size(), out.size());
+  std::vector<real> m(n, real(0));
+  const edge_table E_local = frozen ? edge_table{} : build_edges(rod);
+  const edge_table &E = frozen ? frozen->E : E_local;
+  for (size_t e = 0; e < E.n; ++e) {
+    const real h = real(0.5) * E.ell[e];
+    if (E.ep0[e] >= 0 && static_cast<size_t>(E.ep0[e]) < n)
+      m[static_cast<size_t>(E.ep0[e])] += h;
+    if (E.ep1[e] >= 0 && static_cast<size_t>(E.ep1[e]) < n)
+      m[static_cast<size_t>(E.ep1[e])] += h;
+  }
+  for (size_t i = 0; i < n; ++i) {
+    const real mi = (m[i] > real(0)) ? m[i] : real(1);
+    out[i] += (alpha_M * mi) * u[i];
+  }
+}
+
+inline void add_mass_diag(asawa::rod::rod &rod, real alpha_M,
+                          std::vector<real> &d,
+                          const edge_table *E_opt = nullptr) {
+  if (!(alpha_M > real(0)))
+    return;
+  const size_t n = d.size();
+  std::vector<real> m(n, real(0));
+  const edge_table E_local = E_opt ? edge_table{} : build_edges(rod);
+  const edge_table &E = E_opt ? *E_opt : E_local;
+  for (size_t e = 0; e < E.n; ++e) {
+    const real h = real(0.5) * E.ell[e];
+    if (E.ep0[e] >= 0 && static_cast<size_t>(E.ep0[e]) < n)
+      m[static_cast<size_t>(E.ep0[e])] += h;
+    if (E.ep1[e] >= 0 && static_cast<size_t>(E.ep1[e]) < n)
+      m[static_cast<size_t>(E.ep1[e])] += h;
+  }
+  for (size_t i = 0; i < n; ++i)
+    d[i] += alpha_M * ((m[i] > real(0)) ? m[i] : real(1));
+}
 
 template <typename Datum, typename T>
 inline void pyramid_field(const arp::edge_cov_tree<2> &cov,
@@ -579,8 +785,95 @@ inline level_frozen freeze_level(asawa::rod::rod &rod,
   level_frozen f;
   f.E = build_edges(rod);
   f.ell = pyramid_real(cov, f.E.ell);
+  f.n_leaf = cov.indices_.size();
+  f.n_internal = cov.internal_nodes_.size();
+  if (f.n_leaf > 1 && !cov.internal_nodes_.empty()) {
+    std::vector<index_t> bfs;
+    bfs.reserve(cov.internal_nodes_.size());
+    bfs.push_back(0);
+    for (size_t head = 0; head < bfs.size(); ++head) {
+      const index_t nid = bfs[head];
+      const auto &node = cov.internal_nodes_[static_cast<size_t>(nid)];
+      if (node.split == arp::UNULL)
+        continue;
+      if (!arp::left_leaf(node))
+        bfs.push_back(node.split);
+      if (!arp::right_leaf(node))
+        bfs.push_back(node.split + 1);
+    }
+    f.post_ops.reserve(bfs.size());
+    for (size_t bi = bfs.size(); bi-- > 0;) {
+      const index_t nid = bfs[bi];
+      const auto &node = cov.internal_nodes_[static_cast<size_t>(nid)];
+      if (node.split == arp::UNULL)
+        continue;
+      const uint32_t l_idx = static_cast<uint32_t>(
+          arp::left_leaf(node) ? node.start
+                               : (static_cast<index_t>(f.n_leaf) + node.split));
+      const uint32_t r_idx = static_cast<uint32_t>(
+          arp::right_leaf(node)
+              ? node.end
+              : (static_cast<index_t>(f.n_leaf) + node.split + 1));
+      f.post_ops.push_back(
+          flat_merge_op{static_cast<uint32_t>(f.n_leaf + static_cast<size_t>(nid)),
+                        l_idx, r_idx});
+    }
+  }
   f.on = true;
   return f;
+}
+
+inline void compile_cov_csr(cov_weight_rows &rows, const pyr_real &ell,
+                            size_t n_edges) {
+  rows.row_off.assign(n_edges + 1, 0);
+  size_t total = 0;
+  const size_t n_leaf = ell.leaf.size();
+  for (size_t i = 0; i < n_edges && i < rows.row.size(); ++i) {
+    rows.row_off[i] = total;
+    for (const cov_weight_hit &hit : rows.row[i]) {
+      const size_t j = static_cast<size_t>(hit.j);
+      const real L = hit.far
+                         ? (j < ell.node.size() ? ell.node[j] : real(0))
+                         : (j < ell.leaf.size() ? ell.leaf[j] : real(0));
+      if (L > real(0))
+        ++total;
+    }
+  }
+  rows.row_off[n_edges] = total;
+  rows.flat_target.resize(total);
+  rows.flat_wdL.resize(total);
+  size_t write = 0;
+  for (size_t i = 0; i < n_edges && i < rows.row.size(); ++i) {
+    for (const cov_weight_hit &hit : rows.row[i]) {
+      const size_t j = static_cast<size_t>(hit.j);
+      const real L = hit.far
+                         ? (j < ell.node.size() ? ell.node[j] : real(0))
+                         : (j < ell.leaf.size() ? ell.leaf[j] : real(0));
+      if (!(L > real(0)))
+        continue;
+      rows.flat_target[write] =
+          static_cast<uint32_t>(hit.far ? (n_leaf + j) : j);
+      rows.flat_wdL[write] = hit.align * hit.w / L;
+      ++write;
+    }
+  }
+  rows.csr_ready = true;
+}
+
+template <typename T>
+inline void build_flat_pyramid(const arp::edge_cov_tree<2> &cov,
+                               const level_frozen &frozen,
+                               const std::vector<T> &leaf_unsorted,
+                               std::vector<T> &flat_out) {
+  const size_t n_leaf = frozen.n_leaf;
+  const size_t total = n_leaf + frozen.n_internal;
+  flat_out.resize(total);
+  for (size_t k = 0; k < n_leaf; ++k) {
+    const size_t orig = static_cast<size_t>(cov.indices_[k]);
+    flat_out[k] = leaf_unsorted[orig];
+  }
+  for (const flat_merge_op &op : frozen.post_ops)
+    flat_out[op.out_idx] = flat_out[op.left_idx] + flat_out[op.right_idx];
 }
 
 /// r_I = Σ w (φ_I − align φ_J). align is 1.
@@ -594,7 +887,12 @@ apply_cov_weights(const edge_table &E, const std::vector<vec3> &phi,
   std::vector<vec3> r(n, vec3::Zero());
   if (n == 0)
     return r;
-  for (size_t i = 0; i < n && i < rows.row.size(); ++i) {
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 16) if (n > 128)
+#endif
+  for (size_t i = 0; i < n; ++i) {
+    if (i >= rows.row.size())
+      continue;
     const vec3 phi_i = i < phi.size() ? phi[i] : vec3::Zero();
     vec3 acc = vec3::Zero();
     for (const cov_weight_hit &hit : rows.row[i]) {
@@ -773,20 +1071,163 @@ edge_K_row_sum(asawa::rod::rod &rod, const edge_table &E, real p, real l0_abs,
   return S;
 }
 
+/// Precompute Σ_j w_ij M_j for tensor Sobolev operators B_tensor and B0_tensor.
+inline std::vector<mat3>
+build_M_sum(const edge_table &E, const arp::edge_cov_tree<2> &cov,
+            const cov_weight_rows &rows, const pyr_real &ell,
+            const std::vector<mat3> &M_edge) {
+  const size_t n = E.n;
+  std::vector<mat3> out(n, mat3::Zero());
+  if (n == 0 || M_edge.size() != n)
+    return out;
+  std::vector<mat3> M_mom(n, mat3::Zero());
+  for (size_t i = 0; i < n; ++i)
+    M_mom[i] = E.ell[i] * M_edge[i];
+  const pyr_mat3 M_pyr = pyramid_mat3(cov, M_mom);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 16) if (n > 128)
+#endif
+  for (size_t i = 0; i < n; ++i) {
+    if (i >= rows.row.size())
+      continue;
+    mat3 acc = mat3::Zero();
+    for (const cov_weight_hit &hit : rows.row[i]) {
+      const size_t j = static_cast<size_t>(hit.j);
+      real L = real(0);
+      mat3 M = mat3::Zero();
+      if (hit.far) {
+        if (j < ell.node.size())
+          L = ell.node[j];
+        if (j < M_pyr.node.size())
+          M = M_pyr.node[j];
+      } else {
+        if (j < ell.leaf.size())
+          L = ell.leaf[j];
+        if (j < M_pyr.leaf.size())
+          M = M_pyr.leaf[j];
+      }
+      if (!(L > real(0)))
+        continue;
+      acc += (hit.w / L) * M;
+    }
+    out[i] = acc;
+  }
+  return out;
+}
+
 inline void matvec_B0(asawa::rod::rod &rod, const std::vector<vec3> &u, real p,
                       real l0_abs, real bh_eps, std::vector<vec3> &out,
                       const arp::edge_cov_tree<2> *cov = nullptr,
                       real cone_eps = -1,
                       const cov_weight_rows *weights = nullptr,
                       bool drop_adjacent = true,
-                      const level_frozen *frozen = nullptr) {
+                      const level_frozen *frozen = nullptr,
+                      const std::vector<mat3> *M_edge = nullptr,
+                      const std::vector<mat3> *M_sum = nullptr) {
   edge_table local_E;
   const edge_table &E = level_edges(rod, frozen, local_E);
   const std::vector<vec3> Eu = edge_avg_E(E, u);
+  const bool use_tensor = M_edge && M_edge->size() == E.n &&
+                          M_sum && M_sum->size() == E.n;
+  if (weights && cov && use_tensor) {
+    if (frozen && frozen->on && weights->csr_ready) {
+      std::vector<vec6> mom12_in(E.n, vec6::Zero());
+      for (size_t i = 0; i < E.n; ++i) {
+        mom12_in[i].template head<3>() = E.ell[i] * Eu[i];
+        mom12_in[i].template tail<3>() = E.ell[i] * ((*M_edge)[i] * Eu[i]);
+      }
+      std::vector<vec6> flat12;
+      build_flat_pyramid(*cov, *frozen, mom12_in, flat12);
+      std::vector<vec3> r(E.n, vec3::Zero());
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 16) if (E.n > 128)
+#endif
+      for (size_t i = 0; i < E.n; ++i) {
+        const size_t beg = weights->row_off[i];
+        const size_t end = weights->row_off[i + 1];
+        const vec3 phi_i = Eu[i];
+        vec6 acc12 = vec6::Zero();
+        for (size_t h = beg; h < end; ++h)
+          acc12.noalias() +=
+              weights->flat_wdL[h] * flat12[weights->flat_target[h]];
+        const vec3 acc1 = weights->sum[i] * phi_i - acc12.template head<3>();
+        r[i] = real(0.5) *
+               ((*M_edge)[i] * acc1 + (*M_sum)[i] * phi_i -
+                acc12.template tail<3>());
+      }
+      scatter_ET(E, r, out);
+      return;
+    }
+    std::vector<vec3> mom_in(E.n, vec3::Zero()), Mmom_in(E.n, vec3::Zero());
+    for (size_t i = 0; i < E.n; ++i) {
+      mom_in[i] = E.ell[i] * Eu[i];
+      Mmom_in[i] = E.ell[i] * ((*M_edge)[i] * Eu[i]);
+    }
+    const pyr_vec3 mom = pyramid_vec3(*cov, mom_in);
+    const pyr_vec3 Mmom = pyramid_vec3(*cov, Mmom_in);
+    pyr_real local_ell;
+    const pyr_real &ell = level_lengths(*cov, E, frozen, local_ell);
+    std::vector<vec3> r(E.n, vec3::Zero());
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 16) if (E.n > 128)
+#endif
+    for (size_t i = 0; i < E.n; ++i) {
+      if (i >= weights->row.size())
+        continue;
+      const vec3 phi_i = Eu[i];
+      vec3 acc1 = vec3::Zero();
+      vec3 acc2 = vec3::Zero();
+      for (const cov_weight_hit &hit : weights->row[i]) {
+        const size_t j = static_cast<size_t>(hit.j);
+        real L = real(0);
+        vec3 M1 = vec3::Zero(), M2 = vec3::Zero();
+        if (hit.far) {
+          if (j < ell.node.size())
+            L = ell.node[j];
+          if (j < mom.node.size())
+            M1 = mom.node[j];
+          if (j < Mmom.node.size())
+            M2 = Mmom.node[j];
+        } else {
+          if (j < ell.leaf.size())
+            L = ell.leaf[j];
+          if (j < mom.leaf.size())
+            M1 = mom.leaf[j];
+          if (j < Mmom.leaf.size())
+            M2 = Mmom.leaf[j];
+        }
+        if (!(L > real(0)))
+          continue;
+        acc1 += hit.w * phi_i - hit.align * (hit.w / L) * M1;
+        acc2 += hit.align * (hit.w / L) * M2;
+      }
+      r[i] = real(0.5) * ((*M_edge)[i] * acc1 + (*M_sum)[i] * phi_i - acc2);
+    }
+    scatter_ET(E, r, out);
+    return;
+  }
   if (weights && cov) {
     std::vector<vec3> moment(E.n, vec3::Zero());
     for (size_t i = 0; i < E.n; ++i)
       moment[i] = E.ell[i] * Eu[i];
+    if (frozen && frozen->on && weights->csr_ready) {
+      std::vector<vec3> flat_mom;
+      build_flat_pyramid(*cov, *frozen, moment, flat_mom);
+      std::vector<vec3> r(E.n, vec3::Zero());
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 16) if (E.n > 128)
+#endif
+      for (size_t i = 0; i < E.n; ++i) {
+        const size_t beg = weights->row_off[i];
+        const size_t end = weights->row_off[i + 1];
+        vec3 acc_m = vec3::Zero();
+        for (size_t h = beg; h < end; ++h)
+          acc_m += weights->flat_wdL[h] * flat_mom[weights->flat_target[h]];
+        r[i] = weights->sum[i] * Eu[i] - acc_m;
+      }
+      scatter_ET(E, r, out);
+      return;
+    }
     const pyr_vec3 mom = pyramid_vec3(*cov, moment);
     pyr_real local_ell;
     const pyr_real &ell = level_lengths(*cov, E, frozen, local_ell);
@@ -807,11 +1248,109 @@ inline void matvec_B(asawa::rod::rod &rod, const std::vector<vec3> &u, real p,
                      real cone_eps = -1,
                      const cov_weight_rows *weights = nullptr,
                      bool drop_adjacent = true,
-                     const level_frozen *frozen = nullptr) {
+                     const level_frozen *frozen = nullptr,
+                     const std::vector<mat3> *M_edge = nullptr,
+                     const std::vector<mat3> *M_sum = nullptr) {
   edge_table local_E;
   const edge_table &E = level_edges(rod, frozen, local_E);
   const std::vector<vec3> slope = edge_diff_D(E, u);
   out.assign(E.n_vert, vec3::Zero());
+  const bool use_tensor = M_edge && M_edge->size() == E.n &&
+                          M_sum && M_sum->size() == E.n;
+  if (weights && cov && use_tensor) {
+    if (frozen && frozen->on && weights->csr_ready) {
+      using mat36 = Eigen::Matrix<real, 3, 6>;
+      std::vector<mat36> mom12_in(E.n, mat36::Zero());
+      for (size_t i = 0; i < E.n; ++i) {
+        const vec3 Ms = (*M_edge)[i] * slope[i];
+        const vec3 wT = E.ell[i] * E.T[i];
+        for (int c = 0; c < 3; ++c) {
+          mom12_in[i].col(c) = slope[i][c] * wT;
+          mom12_in[i].col(3 + c) = Ms[c] * wT;
+        }
+      }
+      std::vector<mat36> flat12;
+      build_flat_pyramid(*cov, *frozen, mom12_in, flat12);
+      std::vector<vec3> g_edge(E.n, vec3::Zero());
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 16) if (E.n > 128)
+#endif
+      for (size_t i = 0; i < E.n; ++i) {
+        const size_t beg = weights->row_off[i];
+        const size_t end = weights->row_off[i + 1];
+        mat36 M12_acc = mat36::Zero();
+        for (size_t h = beg; h < end; ++h)
+          M12_acc.noalias() +=
+              weights->flat_wdL[h] * flat12[weights->flat_target[h]];
+        const vec3 Ti = E.T[i];
+        const vec6 t12 = M12_acc.transpose() * Ti;
+        const vec3 acc1 = weights->sum[i] * slope[i] - t12.template head<3>();
+        const vec3 acc2 = t12.template tail<3>();
+        g_edge[i] =
+            real(0.5) *
+            ((*M_edge)[i] * acc1 + (*M_sum)[i] * slope[i] - acc2) / E.ell[i];
+      }
+      for (size_t i = 0; i < E.n; ++i) {
+        out[static_cast<size_t>(E.ep0[i])] -= g_edge[i];
+        out[static_cast<size_t>(E.ep1[i])] += g_edge[i];
+      }
+      return;
+    }
+    std::vector<mat3> mom1_in(E.n, mat3::Zero()), mom2_in(E.n, mat3::Zero());
+    for (size_t i = 0; i < E.n; ++i) {
+      const vec3 Ms = (*M_edge)[i] * slope[i];
+      for (int c = 0; c < 3; ++c) {
+        mom1_in[i].col(c) = slope[i][c] * E.ell[i] * E.T[i];
+        mom2_in[i].col(c) = Ms[c] * E.ell[i] * E.T[i];
+      }
+    }
+    const pyr_mat3 mom1 = pyramid_mat3(*cov, mom1_in);
+    const pyr_mat3 mom2 = pyramid_mat3(*cov, mom2_in);
+    pyr_real local_ell;
+    const pyr_real &ell = level_lengths(*cov, E, frozen, local_ell);
+    std::vector<vec3> g_edge(E.n, vec3::Zero());
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 16) if (E.n > 128)
+#endif
+    for (size_t i = 0; i < E.n; ++i) {
+      if (i >= weights->row.size())
+        continue;
+      vec3 acc1 = vec3::Zero(), acc2 = vec3::Zero();
+      for (const cov_weight_hit &hit : weights->row[i]) {
+        const size_t j = static_cast<size_t>(hit.j);
+        real L = real(0);
+        mat3 M1 = mat3::Zero(), M2 = mat3::Zero();
+        if (hit.far) {
+          if (j < ell.node.size())
+            L = ell.node[j];
+          if (j < mom1.node.size())
+            M1 = mom1.node[j];
+          if (j < mom2.node.size())
+            M2 = mom2.node[j];
+        } else {
+          if (j < ell.leaf.size())
+            L = ell.leaf[j];
+          if (j < mom1.leaf.size())
+            M1 = mom1.leaf[j];
+          if (j < mom2.leaf.size())
+            M2 = mom2.leaf[j];
+        }
+        if (!(L > real(0)))
+          continue;
+        acc1 += hit.w * slope[i] -
+                hit.align * (hit.w / L) * (M1.transpose() * E.T[i]);
+        acc2 += hit.align * (hit.w / L) * (M2.transpose() * E.T[i]);
+      }
+      g_edge[i] =
+          real(0.5) *
+          ((*M_edge)[i] * acc1 + (*M_sum)[i] * slope[i] - acc2) / E.ell[i];
+    }
+    for (size_t i = 0; i < E.n; ++i) {
+      out[static_cast<size_t>(E.ep0[i])] -= g_edge[i];
+      out[static_cast<size_t>(E.ep1[i])] += g_edge[i];
+    }
+    return;
+  }
   // §5.2.1–5.2.2: each coordinate is its own scalar, lifted by T. Eq. 19
   // copies that scalar operator onto x, y, and z. One mat3 pyramid carries
   // all three moments; the length pyramid is the cached one.
@@ -821,36 +1360,68 @@ inline void matvec_B(asawa::rod::rod &rod, const std::vector<vec3> &u, real p,
       for (int c = 0; c < 3; ++c)
         moment[i].col(c) = slope[i][c] * E.ell[i] * E.T[i];
     }
+    if (frozen && frozen->on && weights->csr_ready) {
+      std::vector<mat3> flat_mom;
+      build_flat_pyramid(*cov, *frozen, moment, flat_mom);
+      std::vector<vec3> g_edge(E.n, vec3::Zero());
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 16) if (E.n > 128)
+#endif
+      for (size_t i = 0; i < E.n; ++i) {
+        const size_t beg = weights->row_off[i];
+        const size_t end = weights->row_off[i + 1];
+        mat3 M_acc = mat3::Zero();
+        for (size_t h = beg; h < end; ++h)
+          M_acc.noalias() += weights->flat_wdL[h] * flat_mom[weights->flat_target[h]];
+        const vec3 Ti = E.T[i];
+        const real t2 = Ti.squaredNorm();
+        g_edge[i] = (weights->sum[i] * t2 * slope[i] - M_acc.transpose() * Ti) /
+                    E.ell[i];
+      }
+      for (size_t i = 0; i < E.n; ++i) {
+        out[static_cast<size_t>(E.ep0[i])] -= g_edge[i];
+        out[static_cast<size_t>(E.ep1[i])] += g_edge[i];
+      }
+      return;
+    }
     const pyr_mat3 mom = pyramid_mat3(*cov, moment);
     pyr_real local_ell;
     const pyr_real &ell = level_lengths(*cov, E, frozen, local_ell);
-    for (size_t i = 0; i < E.n && i < weights->row.size(); ++i) {
-      for (int c = 0; c < 3; ++c) {
-        const vec3 phi = slope[i][c] * E.T[i];
-        vec3 acc = vec3::Zero();
-        for (const cov_weight_hit &hit : weights->row[i]) {
-          const size_t j = static_cast<size_t>(hit.j);
-          real L = real(0);
-          vec3 M = vec3::Zero();
-          if (hit.far) {
-            if (j < ell.node.size())
-              L = ell.node[j];
-            if (j < mom.node.size())
-              M = mom.node[j].col(c);
-          } else {
-            if (j < ell.leaf.size())
-              L = ell.leaf[j];
-            if (j < mom.leaf.size())
-              M = mom.leaf[j].col(c);
-          }
-          if (!(L > real(0)))
-            continue;
-          acc += hit.w * phi - hit.align * (hit.w / L) * M;
+    std::vector<vec3> g_edge(E.n, vec3::Zero());
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 16) if (E.n > 128)
+#endif
+    for (size_t i = 0; i < E.n; ++i) {
+      if (i >= weights->row.size())
+        continue;
+      const vec3 Ti = E.T[i];
+      const real t2 = Ti.squaredNorm();
+      const vec3 base_slope = t2 * slope[i];
+      vec3 acc = vec3::Zero();
+      for (const cov_weight_hit &hit : weights->row[i]) {
+        const size_t j = static_cast<size_t>(hit.j);
+        real L = real(0);
+        mat3 M = mat3::Zero();
+        if (hit.far) {
+          if (j < ell.node.size())
+            L = ell.node[j];
+          if (j < mom.node.size())
+            M = mom.node[j];
+        } else {
+          if (j < ell.leaf.size())
+            L = ell.leaf[j];
+          if (j < mom.leaf.size())
+            M = mom.leaf[j];
         }
-        const real s = E.T[i].dot(acc) / E.ell[i];
-        out[static_cast<size_t>(E.ep0[i])][c] -= s;
-        out[static_cast<size_t>(E.ep1[i])][c] += s;
+        if (!(L > real(0)))
+          continue;
+        acc += hit.w * base_slope - hit.align * (hit.w / L) * (M.transpose() * Ti);
       }
+      g_edge[i] = acc / E.ell[i];
+    }
+    for (size_t i = 0; i < E.n; ++i) {
+      out[static_cast<size_t>(E.ep0[i])] -= g_edge[i];
+      out[static_cast<size_t>(E.ep1[i])] += g_edge[i];
     }
     return;
   }
@@ -876,24 +1447,30 @@ inline void matvec_A(asawa::rod::rod &rod, real alpha_B, real alpha_0, real p,
                      real cone_eps = -1, const cov_weight_rows *wB = nullptr,
                      const cov_weight_rows *wB0 = nullptr,
                      bool drop_adjacent = true,
-                     const level_frozen *frozen = nullptr) {
+                     const level_frozen *frozen = nullptr,
+                     const std::vector<mat3> *M_edge = nullptr,
+                     const std::vector<mat3> *M_sumB = nullptr,
+                     const std::vector<mat3> *M_sum0 = nullptr,
+                     real alpha_M = 0) {
   const size_t n = u.size();
   out.assign(n, vec3::Zero());
 
   if (alpha_0 != real(0)) {
     std::vector<vec3> B0u;
     matvec_B0(rod, u, p, l0_abs, bh_eps, B0u, cov, cone_eps, wB0,
-              drop_adjacent, frozen);
+              drop_adjacent, frozen, M_edge, M_sum0);
     for (size_t i = 0; i < n; ++i)
       out[i] += alpha_0 * B0u[i];
   }
   if (alpha_B != real(0)) {
     std::vector<vec3> Bu;
     matvec_B(rod, u, p, l0_abs, bh_eps, Bu, cov, cone_eps, wB, drop_adjacent,
-             frozen);
+             frozen, M_edge, M_sumB);
     for (size_t i = 0; i < n; ++i)
       out[i] += alpha_B * Bu[i];
   }
+  if (alpha_M > real(0))
+    add_mass_term(rod, alpha_M, u, out, frozen);
 }
 
 /// All-pairs leaf kernel. Same midpoint weight as a leaves-only tree walk,
@@ -901,20 +1478,32 @@ inline void matvec_A(asawa::rod::rod &rod, real alpha_B, real alpha_0, real p,
 inline std::vector<vec3>
 edge_K_diff_dense(const edge_table &E, const std::vector<vec3> &phi,
                   const std::vector<vec3> &x, real p, real l0_abs,
-                  bool use_tp_k, bool drop_adjacent = true) {
+                  bool use_tp_k, bool drop_adjacent = true,
+                  const sobolev_edge_kernel_data *kdata = nullptr) {
   const size_t n = E.n;
   std::vector<vec3> r(n, vec3::Zero());
   if (n == 0)
     return r;
   const real eps = std::max(l0_abs, real(1e-12));
   const edge_quad quad = trapezoid_edge_quad();
+  const bool use_cyc =
+      kdata && kdata->active && kdata->N.size() == n && kdata->B.size() == n &&
+      kdata->kappaN.size() == n && kdata->kappaB.size() == n;
   for (size_t i = 0; i < n; ++i) {
     const vec3 phi_i = i < phi.size() ? phi[i] : vec3::Zero();
     vec3 acc = vec3::Zero();
     for (size_t j = 0; j < n; ++j) {
-      const real w = sample_pair_weight(
-          E, i, E.mid[i], E.mid[j], E.T[j], E.ell[j], E.ep0[j], E.ep1[j], x,
-          calder::LEAF, eps, p, use_tp_k, quad, drop_adjacent);
+      const real w = use_cyc
+                         ? cyclide_pair_weight(
+                               E, i, E.mid[i], E.mid[j], E.T[j], E.ell[j],
+                               E.ep0[j], E.ep1[j], x, calder::LEAF, eps, p,
+                               use_tp_k, quad, drop_adjacent, *kdata,
+                               kdata->N[j], kdata->B[j], kdata->kappaN[j],
+                               kdata->kappaB[j])
+                         : sample_pair_weight(
+                               E, i, E.mid[i], E.mid[j], E.T[j], E.ell[j],
+                               E.ep0[j], E.ep1[j], x, calder::LEAF, eps, p,
+                               use_tp_k, quad, drop_adjacent);
       if (!(w > real(0)) || !std::isfinite(w))
         continue;
       const vec3 phi_j = j < phi.size() ? phi[j] : vec3::Zero();
@@ -927,26 +1516,98 @@ edge_K_diff_dense(const edge_table &E, const std::vector<vec3> &phi,
 
 inline void matvec_B0_dense(asawa::rod::rod &rod, const std::vector<vec3> &u,
                             real p, real l0_abs, std::vector<vec3> &out,
-                            bool drop_adjacent = true) {
+                            bool drop_adjacent = true,
+                            const std::vector<mat3> *M_edge = nullptr,
+                            const sobolev_edge_kernel_data *kdata = nullptr) {
   const edge_table E = build_edges(rod);
   const std::vector<vec3> Eu = edge_avg_E(E, u);
-  const std::vector<vec3> r = edge_K_diff_dense(
-      E, Eu, rod.x(), p, l0_abs, /*use_tp_k=*/true, drop_adjacent);
+  const bool use_cyc =
+      kdata && kdata->active && kdata->N.size() == E.n &&
+      kdata->B.size() == E.n && kdata->kappaN.size() == E.n &&
+      kdata->kappaB.size() == E.n;
+  if (M_edge && M_edge->size() == E.n) {
+    std::vector<vec3> r(E.n, vec3::Zero());
+    const real eps = std::max(l0_abs, real(1e-12));
+    const edge_quad quad = trapezoid_edge_quad();
+    const auto &x = rod.x();
+    for (size_t i = 0; i < E.n; ++i) {
+      vec3 acc = vec3::Zero();
+      for (size_t j = 0; j < E.n; ++j) {
+        const real w =
+            use_cyc
+                ? cyclide_pair_weight(
+                      E, i, E.mid[i], E.mid[j], E.T[j], E.ell[j], E.ep0[j],
+                      E.ep1[j], x, calder::LEAF, eps, p, /*use_b0=*/true,
+                      quad, drop_adjacent, *kdata, kdata->N[j], kdata->B[j],
+                      kdata->kappaN[j], kdata->kappaB[j])
+                : sample_pair_weight(
+                      E, i, E.mid[i], E.mid[j], E.T[j], E.ell[j], E.ep0[j],
+                      E.ep1[j], x, calder::LEAF, eps, p, /*use_tp_k=*/true,
+                      quad, drop_adjacent);
+        if (!(w > real(0)) || !std::isfinite(w))
+          continue;
+        acc += w * (real(0.5) * ((*M_edge)[i] + (*M_edge)[j])) * (Eu[i] - Eu[j]);
+      }
+      r[i] = acc;
+    }
+    scatter_ET(E, r, out);
+    return;
+  }
+  const std::vector<vec3> r =
+      edge_K_diff_dense(E, Eu, rod.x(), p, l0_abs, /*use_tp_k=*/true,
+                        drop_adjacent, kdata);
   scatter_ET(E, r, out);
 }
 
 inline void matvec_B_dense(asawa::rod::rod &rod, const std::vector<vec3> &u,
                            real p, real l0_abs, std::vector<vec3> &out,
-                           bool drop_adjacent = true) {
+                           bool drop_adjacent = true,
+                           const std::vector<mat3> *M_edge = nullptr,
+                           const sobolev_edge_kernel_data *kdata = nullptr) {
   const edge_table E = build_edges(rod);
   const std::vector<vec3> slope = edge_diff_D(E, u);
   out.assign(E.n_vert, vec3::Zero());
+  const bool use_cyc =
+      kdata && kdata->active && kdata->N.size() == E.n &&
+      kdata->B.size() == E.n && kdata->kappaN.size() == E.n &&
+      kdata->kappaB.size() == E.n;
+  if (M_edge && M_edge->size() == E.n) {
+    const real eps = std::max(l0_abs, real(1e-12));
+    const edge_quad quad = trapezoid_edge_quad();
+    const auto &x = rod.x();
+    for (size_t i = 0; i < E.n; ++i) {
+      vec3 acc = vec3::Zero();
+      for (size_t j = 0; j < E.n; ++j) {
+        const real w =
+            use_cyc
+                ? cyclide_pair_weight(
+                      E, i, E.mid[i], E.mid[j], E.T[j], E.ell[j], E.ep0[j],
+                      E.ep1[j], x, calder::LEAF, eps, p, /*use_b0=*/false,
+                      quad, drop_adjacent, *kdata, kdata->N[j], kdata->B[j],
+                      kdata->kappaN[j], kdata->kappaB[j])
+                : sample_pair_weight(
+                      E, i, E.mid[i], E.mid[j], E.T[j], E.ell[j], E.ep0[j],
+                      E.ep1[j], x, calder::LEAF, eps, p, /*use_tp_k=*/false,
+                      quad, drop_adjacent);
+        if (!(w > real(0)) || !std::isfinite(w))
+          continue;
+        const real tdot = E.T[i].dot(E.T[j]);
+        acc += w * (real(0.5) * ((*M_edge)[i] + (*M_edge)[j])) *
+               (slope[i] - tdot * slope[j]);
+      }
+      const vec3 gs = acc / E.ell[i];
+      out[static_cast<size_t>(E.ep0[i])] -= gs;
+      out[static_cast<size_t>(E.ep1[i])] += gs;
+    }
+    return;
+  }
   for (int c = 0; c < 3; ++c) {
     std::vector<vec3> phi(E.n, vec3::Zero());
     for (size_t i = 0; i < E.n; ++i)
       phi[i] = slope[i][c] * E.T[i];
-    const std::vector<vec3> r = edge_K_diff_dense(
-        E, phi, rod.x(), p, l0_abs, /*use_tp_k=*/false, drop_adjacent);
+    const std::vector<vec3> r =
+        edge_K_diff_dense(E, phi, rod.x(), p, l0_abs, /*use_tp_k=*/false,
+                          drop_adjacent, kdata);
     for (size_t i = 0; i < E.n; ++i) {
       const real s = E.T[i].dot(r[i]) / E.ell[i];
       out[static_cast<size_t>(E.ep0[i])][c] -= s;
@@ -957,32 +1618,43 @@ inline void matvec_B_dense(asawa::rod::rod &rod, const std::vector<vec3> &u,
 
 inline void matvec_A_dense(asawa::rod::rod &rod, real alpha_B, real alpha_0,
                            real p, real l0_abs, const std::vector<vec3> &u,
-                           std::vector<vec3> &out, bool drop_adjacent = true) {
+                           std::vector<vec3> &out, bool drop_adjacent = true,
+                           const std::vector<mat3> *M_edge = nullptr,
+                           real alpha_M = 0,
+                           const sobolev_edge_kernel_data *kdata = nullptr) {
   const size_t n = u.size();
   out.assign(n, vec3::Zero());
   if (alpha_0 != real(0)) {
     std::vector<vec3> B0u;
-    matvec_B0_dense(rod, u, p, l0_abs, B0u, drop_adjacent);
+    matvec_B0_dense(rod, u, p, l0_abs, B0u, drop_adjacent, M_edge, kdata);
     for (size_t i = 0; i < n; ++i)
       out[i] += alpha_0 * B0u[i];
   }
   if (alpha_B != real(0)) {
     std::vector<vec3> Bu;
-    matvec_B_dense(rod, u, p, l0_abs, Bu, drop_adjacent);
+    matvec_B_dense(rod, u, p, l0_abs, Bu, drop_adjacent, M_edge, kdata);
     for (size_t i = 0; i < n; ++i)
       out[i] += alpha_B * Bu[i];
   }
+  if (alpha_M > real(0))
+    add_mass_term(rod, alpha_M, u, out);
 }
 
 inline std::vector<real> jacobi_diag(
     asawa::rod::rod &rod, real alpha_B, real alpha_0, real p, real l0_abs,
     real bh_eps, const arp::edge_cov_tree<2> *cov = nullptr,
     real cone_eps = -1, const cov_weight_rows *wB = nullptr,
-    const cov_weight_rows *wB0 = nullptr) {
+    const cov_weight_rows *wB0 = nullptr,
+    const std::vector<mat3> *M_edge = nullptr,
+    const std::vector<mat3> *M_sumB = nullptr,
+    const std::vector<mat3> *M_sum0 = nullptr,
+    real alpha_M = 0) {
   const size_t n = rod.corner_count();
   std::vector<real> d(n, real(0));
 
   const edge_table E = build_edges(rod);
+  const bool use_m0 = M_edge && M_edge->size() == E.n && M_sum0 && M_sum0->size() == E.n;
+  const bool use_mB = M_edge && M_edge->size() == E.n && M_sumB && M_sumB->size() == E.n;
 
   if (alpha_0 != real(0)) {
     const auto S0 =
@@ -991,7 +1663,10 @@ inline std::vector<real> jacobi_diag(
     for (size_t i = 0; i < E.n; ++i) {
       // E and Eᵀ each contribute 1/2, so the vertex diagonal is a quarter of the
       // edge row sum (Eq. 31).
-      const real lump = real(0.25) * alpha_0 * S0[i];
+      const real s_eff = use_m0
+          ? real(0.5) * (S0[i] * (*M_edge)[i] + (*M_sum0)[i]).diagonal().maxCoeff()
+          : S0[i];
+      const real lump = real(0.25) * alpha_0 * std::max(s_eff, real(0));
       d[static_cast<size_t>(E.ep0[i])] += lump;
       d[static_cast<size_t>(E.ep1[i])] += lump;
     }
@@ -1001,11 +1676,16 @@ inline std::vector<real> jacobi_diag(
                                    /*use_tp_k=*/false, cov, cone_eps, wB);
     for (size_t i = 0; i < E.n; ++i) {
       const real inv_l2 = real(1) / (E.ell[i] * E.ell[i]);
-      const real lump = alpha_B * SB[i] * inv_l2;
+      const real s_eff = use_mB
+          ? real(0.5) * (SB[i] * (*M_edge)[i] + (*M_sumB)[i]).diagonal().maxCoeff()
+          : SB[i];
+      const real lump = alpha_B * std::max(s_eff, real(0)) * inv_l2;
       d[static_cast<size_t>(E.ep0[i])] += lump;
       d[static_cast<size_t>(E.ep1[i])] += lump;
     }
   }
+  if (alpha_M > real(0))
+    add_mass_diag(rod, alpha_M, d, &E);
   for (real &x : d)
     x = std::max(x, real(1e-12));
   return d;
@@ -1173,11 +1853,15 @@ inline vec3 tpe_d_dual(const std::vector<vec3> &x, const tpe_vertex &v, int i,
 }
 
 /// One ordered pair E(i, j) = dual_i * m_j * k(T_i, x_i − p_j).
-/// `jcorner < 0` freezes the partner (a Barnes–Hut cluster).
+/// `jcorner < 0` freezes the partner (a Barnes–Hut cluster) and optionally
+/// records the cluster adjoints `(adj_x_out, adj_m_out)` for top-down
+/// COM/mass reaction distribution onto leaf vertices.
 inline void tpe_accum_pair(const std::vector<vec3> &x,
                            const std::vector<tpe_vertex> &V, int i,
                            int jcorner, const vec3 &pj, real mj, real alpha,
-                           real beta, real &energy, std::vector<vec3> &grad) {
+                           real beta, real &energy, std::vector<vec3> &grad,
+                           vec3 *adj_x_out = nullptr,
+                           real *adj_m_out = nullptr) {
   if (i < 0 || static_cast<size_t>(i) >= V.size())
     return;
   const tpe_vertex &vi = V[static_cast<size_t>(i)];
@@ -1212,6 +1896,19 @@ inline void tpe_accum_pair(const std::vector<vec3> &x,
     touch[4] = vj.prev;
     touch[5] = vj.next;
     ntouch = 6;
+  } else if (adj_x_out || adj_m_out) {
+    // E_far = li * M * k(T_i, x_i - COM), COM = (Σ m_c x_c)/M, M = Σ m_c.
+    // ∂E/∂x_c = m_c * (-li * dk_dd); ∂E/∂m_c = (li*k - a·COM) + a·x_c.
+    const vec3 a = -li * dk_dd;
+    if (a.allFinite()) {
+      if (adj_x_out)
+        *adj_x_out += a;
+      if (adj_m_out) {
+        const real b = li * k - a.dot(pj);
+        if (std::isfinite(b))
+          *adj_m_out += b;
+      }
+    }
   }
   for (int t = 0; t < ntouch; ++t) {
     const int w = touch[t];
@@ -1241,8 +1938,8 @@ inline void tpe_accum_pair(const std::vector<vec3> &x,
 /// Vertex tangent-point energy. The visitor is Calder's Barnes–Hut walk on
 /// vertex positions. bh_eps ≤ 0 never opens, so every partner is a vertex.
 /// A far node is one partner at the dual-length center of mass, with mass
-/// equal to the sum of dual lengths. The tangent in the kernel is the query
-/// vertex tangent, the same pair the leaf evaluates.
+/// equal to the sum of dual lengths, plus exact top-down COM/mass reaction
+/// onto cluster vertices.
 inline paper_tp_eval eval_paper_tp(asawa::rod::rod &rod, real alpha, real beta,
                                    real bh_eps) {
   paper_tp_eval out;
@@ -1288,10 +1985,15 @@ inline paper_tp_eval eval_paper_tp(asawa::rod::rod &rod, real alpha, real beta,
     d->pyramid(*tree);
 
   const auto &data = sum.__data;
+  const size_t ni = tree->internal_nodes_.size();
+  std::vector<vec3> node_adj_x(ni, vec3::Zero());
+  std::vector<real> node_adj_m(ni, real(0));
   real energy = 0;
 #pragma omp parallel
   {
     std::vector<vec3> lg(n, vec3::Zero());
+    std::vector<vec3> lnode_adj_x(ni, vec3::Zero());
+    std::vector<real> lnode_adj_m(ni, real(0));
     real le = 0;
 #pragma omp for
     for (int k = 0; k < static_cast<int>(m); ++k) {
@@ -1305,7 +2007,9 @@ inline paper_tp_eval eval_paper_tp(asawa::rod::rod &rod, real alpha, real beta,
               return;
             const vec3 COM =
                 calder::get_data<vec3>(calder::BRANCH, node_id, 1, data) / M;
-            tpe_accum_pair(x, V, ic, -1, COM, M, alpha, beta, le, lg);
+            const size_t nid = static_cast<size_t>(node_id);
+            tpe_accum_pair(x, V, ic, -1, COM, M, alpha, beta, le, lg,
+                           &lnode_adj_x[nid], &lnode_adj_m[nid]);
           },
           [&](index_t leaf_id, index_t, index_t, const vec3 &) {
             const index_t orig = tree->get_index(leaf_id);
@@ -1324,8 +2028,75 @@ inline paper_tp_eval eval_paper_tp(asawa::rod::rod &rod, real alpha, real beta,
       energy += le;
       for (size_t i = 0; i < n; ++i)
         out.grad[i] += lg[i];
+      for (size_t nid = 0; nid < ni; ++nid) {
+        node_adj_x[nid] += lnode_adj_x[nid];
+        node_adj_m[nid] += lnode_adj_m[nid];
+      }
     }
   }
+
+  if (bh_eps > real(0) && ni > 0) {
+    struct push_item {
+      index_t nid;
+      vec3 ax;
+      real am;
+    };
+    const auto view = arp::make_tree_view(*tree);
+    const auto &inodes = view.internal_nodes();
+    std::vector<push_item> stack;
+    stack.reserve(128);
+    stack.push_back({0, vec3::Zero(), real(0)});
+
+    auto apply_leaf = [&](index_t leaf_id, const vec3 &ax, real am) {
+      const index_t orig = view.get_index(leaf_id);
+      if (orig < 0 || static_cast<size_t>(orig) >= m)
+        return;
+      const int jc = live[static_cast<size_t>(orig)];
+      const tpe_vertex &vj = V[static_cast<size_t>(jc)];
+      const vec3 gx = vj.dual * ax;
+      if (gx.allFinite())
+        out.grad[static_cast<size_t>(jc)] += gx;
+      const real dm = am + ax.dot(x[static_cast<size_t>(jc)]);
+      if (!std::isfinite(dm) || dm == real(0))
+        return;
+      const int touch[3] = {jc, vj.prev, vj.next};
+      for (int t = 0; t < 3; ++t) {
+        const int w = touch[t];
+        if (w < 0 || static_cast<size_t>(w) >= n)
+          continue;
+        bool seen = false;
+        for (int s = 0; s < t; ++s)
+          if (touch[s] == w)
+            seen = true;
+        if (seen)
+          continue;
+        const vec3 gm = dm * tpe_d_dual(x, vj, jc, w);
+        if (gm.allFinite())
+          out.grad[static_cast<size_t>(w)] += gm;
+      }
+    };
+
+    while (!stack.empty()) {
+      const push_item it = stack.back();
+      stack.pop_back();
+      const auto &node = inodes[static_cast<size_t>(it.nid)];
+      if (node.split == arp::UNULL)
+        continue;
+      const vec3 cur_x = it.ax + node_adj_x[static_cast<size_t>(it.nid)];
+      const real cur_m = it.am + node_adj_m[static_cast<size_t>(it.nid)];
+      if (arp::left_leaf(node)) {
+        apply_leaf(node.start, cur_x, cur_m);
+      } else {
+        stack.push_back({node.split, cur_x, cur_m});
+      }
+      if (arp::right_leaf(node)) {
+        apply_leaf(node.end, cur_x, cur_m);
+      } else {
+        stack.push_back({node.split + 1, cur_x, cur_m});
+      }
+    }
+  }
+
   out.energy = energy;
   return out;
 }
@@ -1360,6 +2131,7 @@ struct sobolev_projector {
   void factor() {
     on = false;
     B.resize(0, 0);
+    ridge_kept.clear();
     const int m = static_cast<int>(rows.size());
     if (m == 0)
       return;
@@ -1385,9 +2157,12 @@ struct sobolev_projector {
                              static_cast<double>(t.c[c]));
         }
       }
-      if (trips.size() > before)
+      if (trips.size() > before) {
         kept.push_back(a);
-      else
+        const real rk =
+            (static_cast<size_t>(a) < ridge.size()) ? ridge[static_cast<size_t>(a)] : real(0);
+        ridge_kept.push_back(std::max(rk, real(0)));
+      } else
         trips.resize(before);
     }
     if (trips.empty())
@@ -1395,8 +2170,32 @@ struct sobolev_projector {
     const int m_kept = static_cast<int>(kept.size());
     B.resize(m_kept, 3 * n);
     B.setFromTriplets(trips.begin(), trips.end());
-    const Eigen::SparseMatrix<double> BBT = B * B.transpose();
+    Eigen::SparseMatrix<double> BBT = B * B.transpose();
+    std::vector<Eigen::Triplet<double>> r_trips;
+    r_trips.reserve(static_cast<size_t>(m_kept));
+    for (int k = 0; k < m_kept; ++k) {
+      const double rv = static_cast<double>(ridge_kept[static_cast<size_t>(k)]);
+      if (rv > 0.0)
+        r_trips.emplace_back(k, k, rv);
+    }
+    if (!r_trips.empty()) {
+      Eigen::SparseMatrix<double> D_ridge(m_kept, m_kept);
+      D_ridge.setFromTriplets(r_trips.begin(), r_trips.end());
+      BBT = (BBT + D_ridge).pruned();
+    }
+    BBT.makeCompressed();
     bbt_lu.compute(BBT);
+    if (bbt_lu.info() != Eigen::Success) {
+      std::vector<Eigen::Triplet<double>> fb_trips;
+      fb_trips.reserve(static_cast<size_t>(m_kept));
+      for (int k = 0; k < m_kept; ++k)
+        fb_trips.emplace_back(k, k, 1e-10);
+      Eigen::SparseMatrix<double> D_fallback(m_kept, m_kept);
+      D_fallback.setFromTriplets(fb_trips.begin(), fb_trips.end());
+      Eigen::SparseMatrix<double> BBT_reg = (BBT + D_fallback).pruned();
+      BBT_reg.makeCompressed();
+      bbt_lu.compute(BBT_reg);
+    }
     on = bbt_lu.info() == Eigen::Success;
   }
 
@@ -1416,6 +2215,8 @@ struct sobolev_projector {
     }
     const Eigen::VectorXd Bv = Eigen::VectorXd(B * v);
     const Eigen::VectorXd z = bbt_lu.solve(Bv);
+    if (!z.allFinite())
+      return;
     const Eigen::VectorXd corr = B.transpose() * z;
     for (int i = 0; i < n; ++i) {
       u[static_cast<size_t>(i)][0] -= corr(3 * i);
@@ -1485,11 +2286,24 @@ struct sobolev_gram {
   }
 };
 
-/// Per-level hard projector and projective Gram. Null build leaves both off.
+/// Per-level hard projector, projective Gram, and optional per-edge 3x3 SPD
+/// metric tensor M_edge. Null hooks leave all three off (isotropic I_3).
 struct sobolev_mg_hook {
   void (*build)(asawa::rod::rod &rod, sobolev_projector &P, sobolev_gram &G,
                 void *ctx) = nullptr;
+  void (*build_edge_metric)(asawa::rod::rod &rod, const std::vector<int> &ep0,
+                            const std::vector<int> &ep1,
+                            std::vector<mat3> &M_edge, void *ctx) = nullptr;
+  void (*build_level_state)(asawa::rod::rod &rod, const std::vector<int> &ep0,
+                            const std::vector<int> &ep1,
+                            std::vector<mat3> &M_edge,
+                            sobolev_edge_kernel_data &kernel_data,
+                            void *ctx) = nullptr;
   void *ctx = nullptr;
+  void *metric_ctx = nullptr;
+  /// When >= 0, custom tensor/kernel metrics are only built for levels
+  /// `0 <= ell <= max_metric_level`; coarser levels keep isotropic Sobolev MG.
+  int max_metric_level = -1;
 };
 
 /// Jacobi smooth Ag≈f for n_iters (in-place on g).
@@ -1508,7 +2322,8 @@ inline void sobolev_jacobi_smooth(
   for (int it = 0; it < n_iters; ++it) {
     std::vector<vec3> Ag;
     sobolev_detail::matvec_A(rod, cfg.alpha_B, cfg.alpha_0, cfg.p1, l0_abs, bh,
-                             g, Ag, cov, cfg.cone_eps, wB, wB0);
+                             g, Ag, cov, cfg.cone_eps, wB, wB0, true, nullptr,
+                             nullptr, nullptr, nullptr, cfg.alpha_M);
     for (size_t i = 0; i < n; ++i)
       g[i] += omega * (f[i] - Ag[i]) / diag[i];
   }
@@ -1828,15 +2643,25 @@ sobolev_jacobi_solve(asawa::rod::rod &rod, const std::vector<vec3> &f,
   if (!cov)
     cov = calder::build_rod_cov_tree(rod);
   const auto E = sobolev_detail::build_edges(rod);
+  std::vector<mat3> M_edge, M_sumB, M_sum0;
+  sobolev_edge_kernel_data kernel_data;
+  if (hook.build_level_state) {
+    hook.build_level_state(rod, E.ep0, E.ep1, M_edge, kernel_data,
+                           hook.metric_ctx);
+  } else if (hook.build_edge_metric) {
+    hook.build_edge_metric(rod, E.ep0, E.ep1, M_edge, hook.metric_ctx);
+  }
+  const sobolev_edge_kernel_data *kd =
+      kernel_data.active ? &kernel_data : nullptr;
   sobolev_detail::cov_weight_rows wB, wB0;
   if (cfg.alpha_B != real(0))
-    wB = sobolev_detail::build_cov_weights(rod, E, cfg.p1, l0_abs, cfg.bh_eps,
-                                           cfg.cone_eps, /*use_tp_k=*/false,
-                                           *cov);
+    wB = sobolev_detail::build_cov_weights(
+        rod, E, cfg.p1, l0_abs, cfg.bh_eps, cfg.cone_eps, /*use_tp_k=*/false,
+        *cov, sobolev_detail::trapezoid_edge_quad(), kd);
   if (cfg.alpha_0 != real(0))
-    wB0 = sobolev_detail::build_cov_weights(rod, E, cfg.p1, l0_abs, cfg.bh_eps,
-                                            cfg.cone_eps, /*use_tp_k=*/true,
-                                            *cov);
+    wB0 = sobolev_detail::build_cov_weights(
+        rod, E, cfg.p1, l0_abs, cfg.bh_eps, cfg.cone_eps, /*use_tp_k=*/true,
+        *cov, sobolev_detail::trapezoid_edge_quad(), kd);
   const sobolev_detail::cov_weight_rows *wBp =
       cfg.alpha_B != real(0) ? &wB : nullptr;
   const sobolev_detail::cov_weight_rows *wB0p =
@@ -1845,13 +2670,23 @@ sobolev_jacobi_solve(asawa::rod::rod &rod, const std::vector<vec3> &f,
   sobolev_gram G;
   if (hook.build)
     hook.build(rod, P, G, hook.ctx);
+  if (M_edge.size() == E.n) {
+    const auto ell_pyr = sobolev_detail::pyramid_real(*cov, E.ell);
+    if (wBp)
+      M_sumB = sobolev_detail::build_M_sum(E, *cov, *wBp, ell_pyr, M_edge);
+    if (wB0p)
+      M_sum0 = sobolev_detail::build_M_sum(E, *cov, *wB0p, ell_pyr, M_edge);
+  }
+  const std::vector<mat3> *Me = M_edge.size() == E.n ? &M_edge : nullptr;
+  const std::vector<mat3> *MsB = M_sumB.size() == E.n ? &M_sumB : nullptr;
+  const std::vector<mat3> *Ms0 = M_sum0.size() == E.n ? &M_sum0 : nullptr;
   auto apply = [&](const std::vector<vec3> &u, std::vector<vec3> &Au) {
     std::vector<vec3> up = u;
     if (P.on)
       P.apply(up);
     sobolev_detail::matvec_A(rod, cfg.alpha_B, cfg.alpha_0, cfg.p1, l0_abs,
                              cfg.bh_eps, up, Au, cov.get(), cfg.cone_eps, wBp,
-                             wB0p);
+                             wB0p, true, nullptr, Me, MsB, Ms0, cfg.alpha_M);
     G.apply(up, Au);
     if (P.on)
       P.apply(Au);
@@ -1867,7 +2702,8 @@ sobolev_jacobi_solve(asawa::rod::rod &rod, const std::vector<vec3> &f,
   if (cfg.solver.type == sobolev_solver::jacobi) {
     diag = sobolev_detail::jacobi_diag(rod, cfg.alpha_B, cfg.alpha_0, cfg.p1,
                                        l0_abs, cfg.bh_eps, cov.get(),
-                                       cfg.cone_eps, wBp, wB0p);
+                                       cfg.cone_eps, wBp, wB0p, Me, MsB, Ms0,
+                                       cfg.alpha_M);
     G.add_diag(diag);
   }
   real lambda_max = 0;
@@ -1896,11 +2732,22 @@ struct level_ops {
   sobolev_gram G;
   // Jacobi diagonal of this level's A. Built once for the frozen pose.
   std::vector<real> diag;
+  // Optional per-edge 3x3 SPD metric tensor and precomputed Σ_j w_ij M_j sums.
+  std::vector<mat3> M_edge;
+  std::vector<mat3> M_sumB;
+  std::vector<mat3> M_sum0;
+  // Optional cyclide-derived pair kernel state for this level's edges.
+  sobolev_edge_kernel_data kernel_data;
   // Top Rayleigh quotient of this level's projected matvec. Filled on the
   // first Chebyshev smooth and reused for the rest of the solve.
   real lambda_max = 0;
+  // Per-level length regularization l0 (scales up with coarse edge length so
+  // coarse chord intersections cannot create 1e12 spikes in B0).
+  real l0_level = 0;
   // n < dense_cg_threshold: all-pairs matvec, no covariance tree.
   bool dense = false;
+  // Cached LU factorization for the coarsest level.
+  std::shared_ptr<Eigen::PartialPivLU<Eigen::MatrixXd>> coarsest_lu;
 };
 
 inline void apply_A_level(std::vector<level_ops> &ops,
@@ -1908,20 +2755,31 @@ inline void apply_A_level(std::vector<level_ops> &ops,
                           real l0_abs, int ell, const std::vector<vec3> &u,
                           std::vector<vec3> &Au, bool project = true) {
   auto &L = ops[static_cast<size_t>(ell)];
+  const real l0_eff = (L.l0_level > real(0)) ? L.l0_level : l0_abs;
   std::vector<vec3> up = u;
   if (project && L.P.on)
     L.P.apply(up);
   if (L.dense) {
+    const std::vector<mat3> *Me = L.M_edge.empty() ? nullptr : &L.M_edge;
+    const sobolev_edge_kernel_data *kd =
+        L.kernel_data.active ? &L.kernel_data : nullptr;
     sobolev_detail::matvec_A_dense(*L.rod, cfg.alpha_B, cfg.alpha_0, cfg.p1,
-                                   l0_abs, up, Au);
+                                   l0_eff, up, Au, true, Me, cfg.alpha_M, kd);
   } else {
     const sobolev_detail::cov_weight_rows *wB =
         cfg.alpha_B != real(0) ? &L.wB : nullptr;
     const sobolev_detail::cov_weight_rows *wB0 =
         cfg.alpha_0 != real(0) ? &L.wB0 : nullptr;
-    sobolev_detail::matvec_A(*L.rod, cfg.alpha_B, cfg.alpha_0, cfg.p1, l0_abs,
+    const std::vector<mat3> *Me =
+        L.M_edge.size() == L.frozen.E.n ? &L.M_edge : nullptr;
+    const std::vector<mat3> *MsB =
+        L.M_sumB.size() == L.frozen.E.n ? &L.M_sumB : nullptr;
+    const std::vector<mat3> *Ms0 =
+        L.M_sum0.size() == L.frozen.E.n ? &L.M_sum0 : nullptr;
+    sobolev_detail::matvec_A(*L.rod, cfg.alpha_B, cfg.alpha_0, cfg.p1, l0_eff,
                              cfg.bh_eps, up, Au, L.cov.get(), cfg.cone_eps, wB,
-                             wB0, true, L.frozen.on ? &L.frozen : nullptr);
+                             wB0, true, L.frozen.on ? &L.frozen : nullptr,
+                             Me, MsB, Ms0, cfg.alpha_M);
   }
   L.G.apply(up, Au);
   if (project && L.P.on)
@@ -2025,52 +2883,67 @@ inline void coarsest_direct(std::vector<level_ops> &ops,
       L.P.on && L.P.B.rows() > 0 && L.P.B.cols() == n3;
   const int m = constrained ? static_cast<int>(L.P.B.rows()) : 0;
   const int N = n3 + m;
-  Eigen::MatrixXd S = Eigen::MatrixXd::Zero(N, N);
-  std::vector<vec3> u(static_cast<size_t>(nv), vec3::Zero()), Au;
-  for (int j = 0; j < n3; ++j) {
-    std::fill(u.begin(), u.end(), vec3::Zero());
-    u[static_cast<size_t>(j / 3)][j % 3] = real(1);
-    apply_A_level(ops, cfg, l0_abs, ell, u, Au, /*project=*/false);
-    for (int i = 0; i < nv; ++i) {
-      const vec3 a = (static_cast<size_t>(i) < Au.size())
-                         ? Au[static_cast<size_t>(i)]
-                         : vec3::Zero();
-      S(3 * i, j) = a[0];
-      S(3 * i + 1, j) = a[1];
-      S(3 * i + 2, j) = a[2];
-    }
-  }
-  if (!L.G.empty()) {
-    std::vector<vec3> basis(static_cast<size_t>(nv), vec3::Zero());
-    std::vector<vec3> Gb(static_cast<size_t>(nv), vec3::Zero());
+  if (!L.coarsest_lu) {
+    Eigen::MatrixXd S = Eigen::MatrixXd::Zero(N, N);
+    std::vector<vec3> u(static_cast<size_t>(nv), vec3::Zero()), Au;
     for (int j = 0; j < n3; ++j) {
-      std::fill(basis.begin(), basis.end(), vec3::Zero());
-      std::fill(Gb.begin(), Gb.end(), vec3::Zero());
-      basis[static_cast<size_t>(j / 3)][j % 3] = real(1);
-      L.G.apply(basis, Gb);
+      std::fill(u.begin(), u.end(), vec3::Zero());
+      u[static_cast<size_t>(j / 3)][j % 3] = real(1);
+      apply_A_level(ops, cfg, l0_abs, ell, u, Au, /*project=*/false);
       for (int i = 0; i < nv; ++i) {
-        const vec3 a = Gb[static_cast<size_t>(i)];
-        S(3 * i, j) += a[0];
-        S(3 * i + 1, j) += a[1];
-        S(3 * i + 2, j) += a[2];
+        const vec3 a = (static_cast<size_t>(i) < Au.size())
+                           ? Au[static_cast<size_t>(i)]
+                           : vec3::Zero();
+        S(3 * i, j) = a[0];
+        S(3 * i + 1, j) = a[1];
+        S(3 * i + 2, j) = a[2];
       }
     }
-  }
-  if (m > 0) {
-    const Eigen::MatrixXd C = Eigen::MatrixXd(L.P.B);
-    S.block(n3, 0, m, n3) = C;
-    S.block(0, n3, n3, m) = C.transpose();
+    real s_diag = real(0);
+    for (int j = 0; j < n3; ++j)
+      s_diag += std::abs(S(j, j));
+    const real pin = (s_diag > real(0))
+                         ? (real(1e-8) * s_diag / static_cast<real>(std::max(n3, 1)))
+                         : real(1e-8);
+    const real w_pin = pin / static_cast<real>(std::max(nv, 1));
+    for (int i = 0; i < nv; ++i)
+      for (int j = 0; j < nv; ++j)
+        for (int c = 0; c < 3; ++c)
+          S(3 * i + c, 3 * j + c) += w_pin;
+    for (int j = 0; j < n3; ++j)
+      S(j, j) += pin;
+    if (m > 0) {
+      const Eigen::MatrixXd C = Eigen::MatrixXd(L.P.B);
+      S.block(n3, 0, m, n3) = C;
+      S.block(0, n3, n3, m) = C.transpose();
+    }
+    L.coarsest_lu = std::make_shared<Eigen::PartialPivLU<Eigen::MatrixXd>>(S);
   }
   Eigen::VectorXd b = Eigen::VectorXd::Zero(N);
-  for (int i = 0; i < nv; ++i) {
-    b(3 * i) = rhs[static_cast<size_t>(i)][0];
-    b(3 * i + 1) = rhs[static_cast<size_t>(i)][1];
-    b(3 * i + 2) = rhs[static_cast<size_t>(i)][2];
-  }
-  const Eigen::VectorXd sol = S.partialPivLu().solve(b);
+  vec3 rhs_mean = vec3::Zero();
   for (int i = 0; i < nv; ++i)
+    rhs_mean += rhs[static_cast<size_t>(i)];
+  rhs_mean /= static_cast<real>(std::max(nv, 1));
+  for (int i = 0; i < nv; ++i) {
+    const vec3 ri =
+        !constrained ? vec3(rhs[static_cast<size_t>(i)] - rhs_mean)
+                     : rhs[static_cast<size_t>(i)];
+    b(3 * i) = ri[0];
+    b(3 * i + 1) = ri[1];
+    b(3 * i + 2) = ri[2];
+  }
+  const Eigen::VectorXd sol = L.coarsest_lu->solve(b);
+  vec3 sol_mean = vec3::Zero();
+  for (int i = 0; i < nv; ++i) {
     x[static_cast<size_t>(i)] =
         vec3(sol(3 * i), sol(3 * i + 1), sol(3 * i + 2));
+    sol_mean += x[static_cast<size_t>(i)];
+  }
+  if (!constrained && nv > 0) {
+    sol_mean /= static_cast<real>(nv);
+    for (int i = 0; i < nv; ++i)
+      x[static_cast<size_t>(i)] -= sol_mean;
+  }
 }
 
 inline void vcycle(asawa::rod::residual_forest &F, std::vector<level_ops> &ops,
@@ -2136,8 +3009,21 @@ inline void vcycle(asawa::rod::residual_forest &F, std::vector<level_ops> &ops,
   std::vector<vec3> e_f = F.prolong_J(ell, e_c);
   if (Pf.on)
     Pf.apply(e_f);
+  real ef_scale = real(1);
+  if (!e_f.empty()) {
+    std::vector<vec3> Ae_f;
+    apply(e_f, Ae_f);
+    real num = 0, den = 0;
+    for (size_t i = 0; i < x.size() && i < e_f.size() && i < Ae_f.size(); ++i) {
+      num += r[i].dot(e_f[i]);
+      den += e_f[i].dot(Ae_f[i]);
+    }
+    ef_scale = (den > real(1e-24) && num > real(0))
+                   ? std::clamp(num / den, real(0), real(1.5))
+                   : real(0);
+  }
   for (size_t i = 0; i < x.size() && i < e_f.size(); ++i)
-    x[i] += e_f[i];
+    x[i] += ef_scale * e_f[i];
   const real x_add = field_peak(x);
 
   sobolev_relax(cfg, rhs, ops[static_cast<size_t>(ell)].diag, x, apply,
@@ -2214,6 +3100,188 @@ sobolev_level_cov(asawa::rod::rod &level_rod, int ell,
   return calder::build_rod_cov_tree(level_rod);
 }
 
+struct sobolev_mg_context {
+  bool use_fallback = false;
+  asawa::rod::rod *rod = nullptr;
+  sobolev_tangent_point_force_config cfg{};
+  real l0_abs = 0.0;
+  arp::edge_cov_tree<2>::ptr fine{};
+  sobolev_mg_hook hook{};
+  asawa::rod::residual_forest::ptr F{};
+  std::vector<sobolev_mg_detail::level_ops> ops;
+  int n_levels = 0;
+};
+
+/// Build the multigrid forest, covariance trees, weights, and constraints once
+/// so multiple RHS solves (e.g. Schur CG constraints) reuse the hierarchy.
+inline sobolev_mg_context
+build_sobolev_mg_context(asawa::rod::rod &rod,
+                         const sobolev_tangent_point_force_config &cfg,
+                         real l0_abs, arp::edge_cov_tree<2>::ptr fine = {},
+                         const sobolev_mg_hook &hook = {}) {
+  sobolev_mg_context ctx;
+  ctx.rod = &rod;
+  ctx.cfg = cfg;
+  ctx.l0_abs = l0_abs;
+  ctx.fine = std::move(fine);
+  ctx.hook = hook;
+
+  if (cfg.num_v_cycles <= 0 || cfg.max_levels == 1 || rod.x().empty()) {
+    ctx.use_fallback = true;
+    return ctx;
+  }
+
+  asawa::rod::rod::ptr Rptr(&rod, [](asawa::rod::rod *) {});
+  ctx.F = asawa::rod::residual_forest::create(Rptr);
+  if (!ctx.F || !ctx.F->valid() || ctx.F->n_levels() < 2) {
+    ctx.use_fallback = true;
+    return ctx;
+  }
+
+  int n_levels = ctx.F->n_levels();
+  if (cfg.max_levels > 0)
+    n_levels = std::min(n_levels, cfg.max_levels);
+  if (n_levels < 2) {
+    ctx.use_fallback = true;
+    return ctx;
+  }
+  if (cfg.dense_cg_threshold > 0) {
+    const auto below = static_cast<size_t>(cfg.dense_cg_threshold);
+    while (n_levels < ctx.F->n_levels() &&
+           ctx.F->level_rod(n_levels - 1)->corner_count() >= below)
+      ++n_levels;
+    for (int ell = 1; ell < n_levels; ++ell) {
+      if (ctx.F->level_rod(ell)->corner_count() < below) {
+        n_levels = ell + 1;
+        break;
+      }
+    }
+  }
+  ctx.n_levels = n_levels;
+
+  for (int ell = 0; ell + 1 < n_levels; ++ell)
+    ctx.F->restrict_up(ell);
+
+  std::vector<sobolev_mg_detail::level_ops> built_ops(
+      static_cast<size_t>(n_levels));
+  ctx.ops.swap(built_ops);
+  for (int ell = 0; ell < n_levels; ++ell) {
+    auto &op = ctx.ops[static_cast<size_t>(ell)];
+    op.rod = ctx.F->level_rod(ell);
+    op.dense = ell > 0 && cfg.dense_cg_threshold > 0 &&
+               op.rod->corner_count() <
+                   static_cast<size_t>(cfg.dense_cg_threshold);
+    if (hook.build)
+      hook.build(*op.rod, op.P, op.G, hook.ctx);
+    const bool build_metric =
+        (hook.max_metric_level < 0 || ell <= hook.max_metric_level);
+    if (op.dense) {
+      const auto E_dense = sobolev_detail::build_edges(*op.rod);
+      real lavg_ell = real(0);
+      for (real le : E_dense.ell)
+        lavg_ell += le;
+      if (E_dense.n > 0)
+        lavg_ell /= static_cast<real>(E_dense.n);
+      op.l0_level =
+          (ell == 0) ? l0_abs : std::max(l0_abs, real(0.25) * lavg_ell);
+      if (build_metric && hook.build_level_state) {
+        hook.build_level_state(*op.rod, E_dense.ep0, E_dense.ep1, op.M_edge,
+                               op.kernel_data, hook.metric_ctx);
+      } else if (build_metric && hook.build_edge_metric) {
+        hook.build_edge_metric(*op.rod, E_dense.ep0, E_dense.ep1, op.M_edge,
+                               hook.metric_ctx);
+      }
+      continue;
+    }
+    op.cov = sobolev_level_cov(*op.rod, ell, ctx.fine);
+    op.frozen = sobolev_detail::freeze_level(*op.rod, *op.cov);
+    const auto &E = op.frozen.E;
+    {
+      real lavg_ell = real(0);
+      for (real le : E.ell)
+        lavg_ell += le;
+      if (E.n > 0)
+        lavg_ell /= static_cast<real>(E.n);
+      op.l0_level =
+          (ell == 0) ? l0_abs : std::max(l0_abs, real(0.25) * lavg_ell);
+    }
+    if (build_metric && hook.build_level_state) {
+      hook.build_level_state(*op.rod, E.ep0, E.ep1, op.M_edge, op.kernel_data,
+                             hook.metric_ctx);
+    } else if (build_metric && hook.build_edge_metric) {
+      hook.build_edge_metric(*op.rod, E.ep0, E.ep1, op.M_edge,
+                             hook.metric_ctx);
+    }
+    const sobolev_edge_kernel_data *kd =
+        op.kernel_data.active ? &op.kernel_data : nullptr;
+    if (cfg.alpha_B != real(0)) {
+      op.wB = sobolev_detail::build_cov_weights(
+          *op.rod, E, cfg.p1, op.l0_level, cfg.bh_eps, cfg.cone_eps,
+          /*use_tp_k=*/false, *op.cov, sobolev_detail::trapezoid_edge_quad(),
+          kd);
+      sobolev_detail::compile_cov_csr(op.wB, op.frozen.ell, E.n);
+    }
+    if (cfg.alpha_0 != real(0)) {
+      op.wB0 = sobolev_detail::build_cov_weights(
+          *op.rod, E, cfg.p1, op.l0_level, cfg.bh_eps, cfg.cone_eps,
+          /*use_tp_k=*/true, *op.cov, sobolev_detail::trapezoid_edge_quad(),
+          kd);
+      sobolev_detail::compile_cov_csr(op.wB0, op.frozen.ell, E.n);
+    }
+    const sobolev_detail::cov_weight_rows *wB =
+        cfg.alpha_B != real(0) ? &op.wB : nullptr;
+    const sobolev_detail::cov_weight_rows *wB0 =
+        cfg.alpha_0 != real(0) ? &op.wB0 : nullptr;
+    const std::vector<mat3> *Me = nullptr;
+    const std::vector<mat3> *MsB = nullptr;
+    const std::vector<mat3> *Ms0 = nullptr;
+    if (op.M_edge.size() == E.n) {
+      Me = &op.M_edge;
+      if (wB) {
+        op.M_sumB = sobolev_detail::build_M_sum(
+            E, *op.cov, *wB, op.frozen.ell, op.M_edge);
+        MsB = &op.M_sumB;
+      }
+      if (wB0) {
+        op.M_sum0 = sobolev_detail::build_M_sum(
+            E, *op.cov, *wB0, op.frozen.ell, op.M_edge);
+        Ms0 = &op.M_sum0;
+      }
+    }
+    op.diag = sobolev_detail::jacobi_diag(
+        *op.rod, cfg.alpha_B, cfg.alpha_0, cfg.p1, op.l0_level, cfg.bh_eps,
+        op.cov.get(), cfg.cone_eps, wB, wB0, Me, MsB, Ms0, cfg.alpha_M);
+    op.G.add_diag(op.diag);
+  }
+  return ctx;
+}
+
+inline std::vector<vec3>
+sobolev_mg_solve_with_context(sobolev_mg_context &ctx,
+                              const std::vector<vec3> &f) {
+  const size_t n = f.size();
+  if (n == 0)
+    return f;
+  if (ctx.use_fallback)
+    return sobolev_jacobi_solve(*ctx.rod, f, ctx.cfg, ctx.l0_abs, ctx.fine,
+                                ctx.hook);
+
+  sobolev_mg_detail::level_notes().clear();
+  sobolev_mg_detail::mg_pass() = -1;
+  std::vector<vec3> g(n, vec3::Zero());
+  sobolev_mg_detail::fmg_guess(*ctx.F, ctx.ops, ctx.cfg, ctx.l0_abs, 0,
+                               ctx.n_levels, f, g);
+  const int cycles = std::max(1, ctx.cfg.num_v_cycles);
+  for (int c = 0; c < cycles; ++c) {
+    sobolev_mg_detail::mg_pass() = c;
+    sobolev_mg_detail::vcycle(*ctx.F, ctx.ops, ctx.cfg, ctx.l0_abs, 0,
+                              ctx.n_levels, f, g);
+  }
+  sobolev_mg_detail::print_level_notes(sobolev_mg_detail::field_peak(g));
+  sobolev_mg_detail::level_notes().clear();
+  return g;
+}
+
 /// Solve Ag ≈ f by geometric V-cycle (Crane App. B.3) on residual_forest.
 inline std::vector<vec3>
 sobolev_mg_solve(asawa::rod::rod &rod, const std::vector<vec3> &f,
@@ -2223,85 +3291,9 @@ sobolev_mg_solve(asawa::rod::rod &rod, const std::vector<vec3> &f,
   const size_t n = f.size();
   if (n == 0)
     return f;
-  if (cfg.num_v_cycles <= 0 || cfg.max_levels == 1)
-    return sobolev_jacobi_solve(rod, f, cfg, l0_abs, std::move(fine), hook);
-
-  // Non-owning wrap: forest is local to this solve.
-  asawa::rod::rod::ptr Rptr(&rod, [](asawa::rod::rod *) {});
-  auto F = asawa::rod::residual_forest::create(Rptr);
-  if (!F || !F->valid() || F->n_levels() < 2)
-    return sobolev_jacobi_solve(rod, f, cfg, l0_abs, std::move(fine), hook);
-
-  int n_levels = F->n_levels();
-  if (cfg.max_levels > 0)
-    n_levels = std::min(n_levels, cfg.max_levels);
-  if (n_levels < 2)
-    return sobolev_jacobi_solve(rod, f, cfg, l0_abs, std::move(fine), hook);
-  // Extend past max_levels until the coarse rod is under dense_cg_threshold,
-  // then stop on that rod. It is solved by Eigen CG with the dense matvec.
-  if (cfg.dense_cg_threshold > 0) {
-    const auto below = static_cast<size_t>(cfg.dense_cg_threshold);
-    while (n_levels < F->n_levels() &&
-           F->level_rod(n_levels - 1)->corner_count() >= below)
-      ++n_levels;
-    for (int ell = 1; ell < n_levels; ++ell) {
-      if (F->level_rod(ell)->corner_count() < below) {
-        n_levels = ell + 1;
-        break;
-      }
-    }
-  }
-
-  // Sync coarse geometry from fine survivors; freeze for this solve.
-  for (int ell = 0; ell + 1 < n_levels; ++ell)
-    F->restrict_up(ell);
-
-  std::vector<sobolev_mg_detail::level_ops> ops(
-      static_cast<size_t>(n_levels));
-  for (int ell = 0; ell < n_levels; ++ell) {
-    auto &op = ops[static_cast<size_t>(ell)];
-    op.rod = F->level_rod(ell);
-    op.dense = ell > 0 && cfg.dense_cg_threshold > 0 &&
-               op.rod->corner_count() <
-                   static_cast<size_t>(cfg.dense_cg_threshold);
-    if (hook.build)
-      hook.build(*op.rod, op.P, op.G, hook.ctx);
-    if (op.dense)
-      continue;
-    op.cov = sobolev_level_cov(*op.rod, ell, fine);
-    op.frozen = sobolev_detail::freeze_level(*op.rod, *op.cov);
-    const auto &E = op.frozen.E;
-    if (cfg.alpha_B != real(0))
-      op.wB = sobolev_detail::build_cov_weights(
-          *op.rod, E, cfg.p1, l0_abs, cfg.bh_eps, cfg.cone_eps,
-          /*use_tp_k=*/false, *op.cov);
-    if (cfg.alpha_0 != real(0))
-      op.wB0 = sobolev_detail::build_cov_weights(
-          *op.rod, E, cfg.p1, l0_abs, cfg.bh_eps, cfg.cone_eps,
-          /*use_tp_k=*/true, *op.cov);
-    const sobolev_detail::cov_weight_rows *wB =
-        cfg.alpha_B != real(0) ? &op.wB : nullptr;
-    const sobolev_detail::cov_weight_rows *wB0 =
-        cfg.alpha_0 != real(0) ? &op.wB0 : nullptr;
-    op.diag = sobolev_detail::jacobi_diag(
-        *op.rod, cfg.alpha_B, cfg.alpha_0, cfg.p1, l0_abs, cfg.bh_eps,
-        op.cov.get(), cfg.cone_eps, wB, wB0);
-    op.G.add_diag(op.diag);
-  }
-
-  sobolev_mg_detail::level_notes().clear();
-  sobolev_mg_detail::mg_pass() = -1;
-  std::vector<vec3> g(n, vec3::Zero());
-  sobolev_mg_detail::fmg_guess(*F, ops, cfg, l0_abs, 0, n_levels, f, g);
-  const int cycles = std::max(1, cfg.num_v_cycles);
-  for (int c = 0; c < cycles; ++c) {
-    sobolev_mg_detail::mg_pass() = c;
-    sobolev_mg_detail::vcycle(*F, ops, cfg, l0_abs, 0, n_levels, f, g);
-  }
-  sobolev_mg_detail::print_level_notes(sobolev_mg_detail::field_peak(g));
-  sobolev_mg_detail::level_notes().clear();
-
-  return g;
+  auto ctx =
+      build_sobolev_mg_context(rod, cfg, l0_abs, std::move(fine), hook);
+  return sobolev_mg_solve_with_context(ctx, f);
 }
 
 /// dÊ, before A^{-1}. The tree is the one the leaf evaluation just built.

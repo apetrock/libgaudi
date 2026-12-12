@@ -36,6 +36,7 @@ public:
 
   // Call once on the main thread before start() (e.g. after GPU init).
   void reset_demo() {
+    geometry_logger::reset_running_bbox();
     if (_demo)
       _demo->reset();
   }
@@ -96,6 +97,31 @@ private:
            t.minor_radius, glm::vec3(t.color.x, t.color.y, t.color.z)});
     }
 
+    auto tris = geometry_logger::steal_tris();
+    frame_ptr->debug_tris.reserve(tris.size());
+    for (const auto &t : tris) {
+      frame_ptr->debug_tris.push_back(
+          {glm::vec3(static_cast<float>(t.p0.x()), static_cast<float>(t.p0.y()),
+                     static_cast<float>(t.p0.z())),
+           glm::vec3(static_cast<float>(t.p1.x()), static_cast<float>(t.p1.y()),
+                     static_cast<float>(t.p1.z())),
+           glm::vec3(static_cast<float>(t.p2.x()), static_cast<float>(t.p2.y()),
+                     static_cast<float>(t.p2.z())),
+           glm::vec4(static_cast<float>(t.c0[0]), static_cast<float>(t.c0[1]),
+                     static_cast<float>(t.c0[2]), static_cast<float>(t.c0[3])),
+           glm::vec4(static_cast<float>(t.c1[0]), static_cast<float>(t.c1[1]),
+                     static_cast<float>(t.c1[2]), static_cast<float>(t.c1[3])),
+           glm::vec4(static_cast<float>(t.c2[0]), static_cast<float>(t.c2[1]),
+                     static_cast<float>(t.c2[2]), static_cast<float>(t.c2[3])),
+           glm::vec3(static_cast<float>(t.n0.x()), static_cast<float>(t.n0.y()),
+                     static_cast<float>(t.n0.z())),
+           glm::vec3(static_cast<float>(t.n1.x()), static_cast<float>(t.n1.y()),
+                     static_cast<float>(t.n1.z())),
+           glm::vec3(static_cast<float>(t.n2.x()), static_cast<float>(t.n2.y()),
+                     static_cast<float>(t.n2.z())),
+           t.has_normals});
+    }
+
     // Rod polyline is display data; bake into debug lines so render stays dump.
     if (frame_ptr->rod_polyline) {
       auto poly = lines_from_rod_snapshot(*frame_ptr->rod_polyline);
@@ -104,7 +130,55 @@ private:
             {line.p0, line.p1, line.color, line.radius});
       }
     }
+
+    // Snapshot per-frame and running logger bounds (also fold in stolen
+    // lewitt primitives and baked rod_polyline in case anything bypassed
+    // gaudi::geometry_logger).
+    frame_ptr->logger_bbox = geometry_logger::steal_bbox();
+    for (const auto &line : frame_ptr->debug_lines) {
+      frame_ptr->logger_bbox.expand_sphere(
+          vec3(line.p0.x, line.p0.y, line.p0.z), static_cast<real>(line.radius));
+      frame_ptr->logger_bbox.expand_sphere(
+          vec3(line.p1.x, line.p1.y, line.p1.z), static_cast<real>(line.radius));
+    }
+    for (const auto &s : frame_ptr->debug_spheres) {
+      frame_ptr->logger_bbox.expand_sphere(
+          vec3(s.center.x, s.center.y, s.center.z), static_cast<real>(s.radius));
+    }
+    for (const auto &t : frame_ptr->debug_tori) {
+      frame_ptr->logger_bbox.expand_torus(
+          vec3(t.center.x, t.center.y, t.center.z),
+          vec3(t.axis.x, t.axis.y, t.axis.z),
+          static_cast<real>(t.major_radius),
+          static_cast<real>(t.minor_radius));
+    }
+    for (const auto &tri : frame_ptr->debug_tris) {
+      frame_ptr->logger_bbox.expand_point(vec3(tri.p0.x, tri.p0.y, tri.p0.z));
+      frame_ptr->logger_bbox.expand_point(vec3(tri.p1.x, tri.p1.y, tri.p1.z));
+      frame_ptr->logger_bbox.expand_point(vec3(tri.p2.x, tri.p2.y, tri.p2.z));
+    }
+    frame_ptr->logger_running_bbox = geometry_logger::get_running_bbox();
+    frame_ptr->logger_running_bbox.merge(frame_ptr->logger_bbox);
     return frame_ptr;
+  }
+
+  // Drain playback overlay pulses on the worker thread (demo_trait touch site).
+  void drain_overlay_toggles() {
+    if (!_playback || !_demo)
+      return;
+    if (_playback->toggle_section_spheres.exchange(false))
+      _demo->toggle_section_spheres();
+  }
+
+  /// Publish mesh + debug overlay. `clear_logger` must be false after `step()`
+  /// so lines logged during the step (e.g. monge frames) are not wiped.
+  void publish_frame(int frame, bool clear_logger) {
+    if (clear_logger)
+      geometry_logger::clear();
+    drain_overlay_toggles();
+    if (_demo)
+      _demo->debug_draw();
+    _channel.publish(capture_frame(frame));
   }
 
   void worker_loop() {
@@ -113,13 +187,10 @@ private:
     // Publish post-reset geometry before any step so init / first present see
     // the starting scene without waiting on (or skipping past) step 0.
     if (_running.load(std::memory_order_acquire)) {
-      geometry_logger::clear();
-      if (_demo)
-        _demo->debug_draw();
       const int frame0 =
           _playback ? _playback->sim_frame.load(std::memory_order_relaxed)
                     : _fallback_frame;
-      _channel.publish(capture_frame(frame0));
+      publish_frame(frame0, /*clear_logger=*/true);
     }
 
     while (_running.load(std::memory_order_acquire)) {
@@ -128,21 +199,24 @@ private:
       if (!_running.load(std::memory_order_acquire))
         break;
 
-      const bool paused = _playback && _playback->paused;
-      const bool step_once = _playback && _playback->step_once;
-      if (paused && !step_once) {
-        std::this_thread::sleep_for(2ms);
-        continue;
-      }
-
       const int frame =
           _playback ? _playback->sim_frame.load(std::memory_order_relaxed)
                     : _fallback_frame;
 
-      geometry_logger::clear();
-      if (_demo)
-        _demo->debug_draw();
-      _channel.publish(capture_frame(frame));
+      const bool paused = _playback && _playback->paused;
+      const bool step_once = _playback && _playback->step_once;
+      if (paused && !step_once) {
+        // Still honor 'S' while paused — otherwise the last published frame
+        // keeps stale spheres until the next step.
+        if (_playback && _playback->toggle_section_spheres.load()) {
+          publish_frame(frame, /*clear_logger=*/true);
+        } else {
+          std::this_thread::sleep_for(2ms);
+        }
+        continue;
+      }
+
+      publish_frame(frame, /*clear_logger=*/true);
 
       if (!_channel.wait_to_produce())
         break;
@@ -152,11 +226,8 @@ private:
       if (_demo)
         _demo->step(frame);
 
-      // Lines logged during the step stay. The publish below steals them.
-      // debug_draw adds the overlay for the mesh after the step.
-      if (_demo)
-        _demo->debug_draw();
-      _channel.publish(capture_frame(frame));
+      // Lines logged during the step stay. debug_draw adds overlay after.
+      publish_frame(frame, /*clear_logger=*/false);
 
       if (_playback) {
         _playback->sim_frame.fetch_add(1, std::memory_order_relaxed);

@@ -8,13 +8,11 @@
 #include "gaudi/asawa/datums.hpp"
 #include "gaudi/asawa/shell/asset_loader.hpp"
 #include "gaudi/duchamp/fields.hpp"
+#include "gaudi/hepworth/block/solver_composition.hpp"
 #include "gaudi/hepworth/blocks/shell_position_block.hpp"
 #include "gaudi/hepworth/constraints/bundles.hpp"
-#include "gaudi/hepworth/nodes/block_solver_node.hpp"
 #include "gaudi/hepworth/nodes/solver_builder.hpp"
 #include "gaudi/test/test.hpp"
-
-#include "liblombardi/graph_context.hpp"
 
 namespace gaudi {
 namespace test {
@@ -75,7 +73,7 @@ GAUDI_TEST(solver_presolve_and_recompute_called) {
   GAUDI_ASSERT(std::tuple_size<decltype(config.dof_blocks)>::value == 1);
 }
 
-GAUDI_TEST(solver_node_one_step) {
+GAUDI_TEST(solver_one_step) {
   auto shell = make_shell_block_setup();
 
   std::vector<vec3> &velocities = shell->vs->get();
@@ -90,10 +88,8 @@ GAUDI_TEST(solver_node_one_step) {
                     .iterations(5)
                     .build();
 
-  liblombardi::GraphContext ctx;
-  ctx.create_node<hepworth::block::block_solver_node<hepworth::block::shell_position_block>>(
-      config);
-  ctx.run();
+  hepworth::block::projection_solver solver;
+  hepworth::block::run_solver_step(config, solver);
 
   GAUDI_ASSERT(velocities[0].norm() > 1e-12 ||
                shell->xs->get()[0].norm() > 1e-12);

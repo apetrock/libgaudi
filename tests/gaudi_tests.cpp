@@ -33,7 +33,9 @@
 #include "gaudi/test/tp_line_search_tests.hpp"
 #include "gaudi/test/tp_sobolev_jacobi_tests.hpp"
 #include "gaudi/test/tp_constraint_solver_tests.hpp"
+#include "gaudi/test/numeric_solver_tests.hpp"
 #include "gaudi/test/edge_cov_tree_tests.hpp"
+#include "gaudi/test/view_framing_tests.hpp"
 #include "liblombardi_tests.cpp"
 
 int main() {

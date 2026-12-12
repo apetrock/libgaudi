@@ -11,6 +11,7 @@
 #include <glm/glm.hpp>
 
 #include "gaudi/duchamp/demo_trait.hpp"
+#include "gaudi/geometry_logger.hpp"
 
 namespace gaudi {
 namespace vermeer {
@@ -36,6 +37,19 @@ struct scene_debug_torus {
   glm::vec3 color{0.2f, 0.85f, 1.0f};
 };
 
+struct scene_debug_tri {
+  glm::vec3 p0{0.0f};
+  glm::vec3 p1{0.0f};
+  glm::vec3 p2{0.0f};
+  glm::vec4 c0{1.0f, 1.0f, 1.0f, 0.5f};
+  glm::vec4 c1{1.0f, 1.0f, 1.0f, 0.5f};
+  glm::vec4 c2{1.0f, 1.0f, 1.0f, 0.5f};
+  glm::vec3 n0{0.0f};
+  glm::vec3 n1{0.0f};
+  glm::vec3 n2{0.0f};
+  bool has_normals = false;
+};
+
 // CPU snapshot published by the sim worker; render thread uploads only this.
 struct SceneFrame {
   int sim_frame = 0;
@@ -45,6 +59,9 @@ struct SceneFrame {
   std::vector<scene_debug_line> debug_lines;
   std::vector<scene_debug_sphere> debug_spheres;
   std::vector<scene_debug_torus> debug_tori;
+  std::vector<scene_debug_tri> debug_tris;
+  geometry_logger::logger_bbox logger_bbox;
+  geometry_logger::logger_bbox logger_running_bbox;
 };
 
 // Single-slot handoff: sim waits for a free slot, then publishes; render take

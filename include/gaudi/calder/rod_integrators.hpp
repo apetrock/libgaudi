@@ -5,6 +5,7 @@
 #include "gaudi/arp/arp.h"
 #include "gaudi/arp/edge_cov_tree.hpp"
 #include "gaudi/arp/hash_tree.hpp"
+#include "gaudi/asawa/rod/rod.hpp"
 #include "integrators.hpp"
 #include <memory>
 #include "gaudi/geometry_logger.hpp"

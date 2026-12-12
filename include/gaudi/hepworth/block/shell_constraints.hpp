@@ -79,14 +79,14 @@ public:
     _rest_initialized = true;
   }
 
-  virtual std::string name() { return "edge_strain"; }
+  virtual std::string name() override { return "edge_strain"; }
 
   virtual void set_goal_length(const real &l) {
     _limit = false;
     _l = l;
   }
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
 
     index_t i = this->_ids[0];
     index_t j = this->_ids[1];
@@ -107,7 +107,7 @@ public:
     //             vec4(0.0, 0.0, 1.0, 1.0));
     p.block(_id0, 0, 3, 1) = _w * r * dq;
   }
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
 
     _id0 = id0;
     index_t i = _blocks[0]->get_offset_idx(this->_ids[0]);
@@ -157,9 +157,9 @@ public:
     _rest_initialized = true;
   }
 
-  virtual std::string name() { return "triangle_strain"; }
+  virtual std::string name() override { return "triangle_strain"; }
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
     mat32 edges, P;
     vec3 q0 = _blocks[0]->get_vec3(_ids[0], q);
     vec3 q1 = _blocks[0]->get_vec3(_ids[1], q);
@@ -186,7 +186,7 @@ public:
   }
 
   ///////////////////////////////////////////////////////////////////////////////
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     int n = 2;
     index_t i0 = _blocks[0]->get_offset_idx(this->_ids[0]);
@@ -302,12 +302,12 @@ public:
     _rest_initialized = true;
   }
 
-  virtual std::string name() { return "anisotropic_triangle_strain"; }
+  virtual std::string name() override { return "anisotropic_triangle_strain"; }
 
   // Same Aq/p convention as triangle_strain: both live in F-space.
   // Aq ≈ w * P * F_current, p = w * P * F_target with
   // F_target = R_aniso * diag(sx,sy) * R_aniso^T (identity when sx=sy=1).
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
     mat32 P;
     vec3 q0 = _blocks[0]->get_vec3(_ids[0], q);
     vec3 q1 = _blocks[0]->get_vec3(_ids[1], q);
@@ -324,7 +324,7 @@ public:
     p.block(_id0 + 3, 0, 3, 1) = _w * _wa * PF.col(1);
   }
 
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     int n = 2;
     index_t i0 = _blocks[0]->get_offset_idx(this->_ids[0]);
@@ -458,9 +458,9 @@ public:
     _rest_initialized = true;
   }
 
-  virtual std::string name() { return "area"; }
+  virtual std::string name() override { return "area"; }
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
     mat32 edges, P;
     vec3 q0 = _blocks[0]->get_vec3(_ids[0], q);
     vec3 q1 = _blocks[0]->get_vec3(_ids[1], q);
@@ -501,7 +501,7 @@ public:
   }
 
   ///////////////////////////////////////////////////////////////////////////////
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     int n = 2;
     index_t i0 = _blocks[0]->get_offset_idx(this->_ids[0]);
@@ -684,9 +684,9 @@ public:
     _rest_initialized = true;
   }
 
-  virtual std::string name() { return "bending"; }
+  virtual std::string name() override { return "bending"; }
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
 
     vec3 vf = vec3::Zero();
     one_ring_iter(
@@ -709,7 +709,7 @@ public:
       p.block(_id0, 0, 3, 1) = vec3::Zero();
   }
 
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     one_ring_fill_A(_id0, _w, _ids, _edge_weights, *_blocks[0], triplets);
     id0 += 3;
@@ -758,9 +758,9 @@ public:
     _rest_initialized = true;
   }
 
-  virtual std::string name() { return "arap"; }
+  virtual std::string name() override { return "arap"; }
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
     const vec3 q0 = _blocks[0]->get_vec3(_ids[0], q);
     mat3 M = mat3::Zero();
     for (size_t k = 0; k < _edge_weights.size(); ++k) {
@@ -785,7 +785,7 @@ public:
     }
   }
 
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     const index_t ii = _blocks[0]->get_offset_idx(_ids[0]);
     for (size_t k = 0; k < _edge_weights.size(); ++k) {
@@ -1196,9 +1196,9 @@ public:
     _rest_initialized = true;
   }
 
-  virtual std::string name() { return "arap_normal_align"; }
+  virtual std::string name() override { return "arap_normal_align"; }
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
     const vec3 q0 = _blocks[0]->get_vec3(_ids[0], q);
     mat3 M = mat3::Zero();
     for (size_t k = 0; k < _edge_weights.size(); ++k) {
@@ -1227,7 +1227,7 @@ public:
     }
   }
 
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
     const index_t ii = _blocks[0]->get_offset_idx(_ids[0]);
     for (size_t k = 0; k < _edge_weights.size(); ++k) {
@@ -1635,7 +1635,7 @@ public:
     _N_align = N;
   }
 
-  virtual void project(const vecX &q, vecX &p) {
+  virtual void project(const vecX &q, vecX &p) override {
     // d00   i0   j1 d11
     //       /|1/
     // d01  /0|/     d10
@@ -1702,7 +1702,7 @@ public:
     p.block(_id0 + 3, 0, 3, 1) = _w * d11p;
   }
 
-  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) {
+  virtual void fill_A(index_t &id0, std::vector<trip> &triplets) override {
     _id0 = id0;
 
     index_t i0 = _blocks[0]->get_offset_idx(this->_ids[0]);

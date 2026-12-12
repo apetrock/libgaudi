@@ -115,10 +115,29 @@ struct area_band {
   constexpr real clamp(real a) const { return std::clamp(a, lo, hi); }
 };
 
-/// The per-triangle `area` rows: weight and band.
+/// Visco-elastic edge-length hold: bake `l0` from the metric carrier when
+/// `.rest` is set. Weight is the sibling `w_length` on the demo config.
+struct length_config {
+  bool rest = true;
+};
+
+/// Per-triangle area: `.rest` bakes from the metric carrier (else step-start);
+/// `.band` is the free range about that rest area. Weight is sibling `w_area`.
 struct area_config {
-  real w = 0.5;
+  bool rest = true;
   area_band band{0.5, 1.5};
+};
+
+/// Visco-elastic cotangent bend: bake the mean-curvature vector from the
+/// metric carrier when `.rest` is set. Weight is sibling `w_bend`.
+struct bend_config {
+  bool rest = true;
+};
+
+/// Soft enclosed-volume hold: bake `V0` once when `.rest` is set. Weight is
+/// sibling `w_volume`.
+struct volume_config {
+  bool rest = true;
 };
 
 /// Locks the one ring's covariant anisotropy: the spoke rms along the tight
@@ -171,6 +190,30 @@ struct shear_target {
   shear_axis axis = shear_axis::automatic;
   /// `automatic` only: below this `q` the axis is the frame tangent.
   real axis_q = 0;
+};
+
+/// Area-preserving stretch of one triangle along the chart direction at
+/// `angle` (NaN is the 45-degree bisector, the same axis `shear_target`
+/// uses). `g` is the amount: stretch `sqrt((1+g)/(1-g))` along that
+/// direction and the reciprocal across, so the area is unchanged. Rotation
+/// is free. The direction is the mean of the face's three vertex charts, so
+/// neighbours share it. `winding` sets `angle` at startup.
+struct triangle_shear_target {
+  real g = 0.125;
+  real angle = std::numeric_limits<real>::quiet_NaN();
+  stretch_winding winding{};
+};
+
+/// Length cross-ratio goal per interior edge. Baseline `c★ = 1` (conformal);
+/// stretch/shear warp `log c★` in a curvature-axis frame:
+/// `log c★ = stretch cos 2θ + shear sin 2θ`, `θ` the edge angle from the
+/// chart axis at `angle` (radians from k_hi toward k_lo; NaN → 0). `winding`
+/// replaces `angle` when set by the demo. No rest pickle.
+struct cross_ratio_config {
+  real stretch = 0;
+  real shear = 0;
+  real angle = std::numeric_limits<real>::quiet_NaN();
+  stretch_winding winding{};
 };
 
 /// `rate`: the reference is the frame-start tensor, so chirality is added

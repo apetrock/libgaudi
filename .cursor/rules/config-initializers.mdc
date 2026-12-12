@@ -1,0 +1,36 @@
+---
+description: Spell out every field when writing a config initializer
+alwaysApply: true
+---
+
+# Config initializers
+
+When writing or editing a config or target aggregate, list every field in the designated initializer, including nested structs. The header is where the values are tuned. A missing field hides the knob.
+
+```cpp
+// ❌ BAD — nested knobs left at the struct default
+cmc_target cmc{
+    .mode = cmc_mode::mean,
+    .axis = cmc_axis::anisotropic,
+    .aniso = {.binormal = 1.0},
+};
+characteristic_target dupin{};
+
+// ✅ GOOD — every field, including the ones that stay at zero
+cmc_target cmc{
+    .mode = cmc_mode::mean,
+    .H0 = 3.0,
+    .H_star = 1.0,
+    .axis = cmc_axis::anisotropic,
+    .aniso = {
+        .angle = 0,
+        .winding = {.ring = 0, .tube = 0, .handedness = 1},
+        .binormal = 1.0,
+    },
+};
+characteristic_target dupin{
+    .channel = characteristic_channel::both,
+};
+```
+
+Keep the user's current numbers. Filling a field in means writing the value it already has, not picking a new one.

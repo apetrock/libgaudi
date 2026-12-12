@@ -1,7 +1,7 @@
 # Construct / Init Split — Full Migration Plan
 
 **Status:** Phase 0–4 complete (2026-08-31). Phase 5–6 pending.
-**Stashed (orthogonal):** [`docs/rbf-mode-basis-redesign.md`](rbf-mode-basis-redesign.md) — active RBF plan; prerequisite split done.  
+**Stashed (orthogonal):** [`docs/archive/rbf-mode-basis-redesign.md`](archive/rbf-mode-basis-redesign.md) — active RBF plan; prerequisite split done.  
 **Defer:** persistent constraint pools (perf-only), RBF mode-basis redesign
 
 ---
@@ -281,7 +281,7 @@ for (auto &c : ctx.constraints)
 - [x] Zero `vector<vec3>` rest args on constraint ctors in slab + shell + rod Batch B/C (legacy forwarding ctors kept for tests)
 - [x] `init_bend_twist` never reads `R.__u`; uses quat block via `q_rest`
 - [x] `make_shell_slab_prism_bundle` has no `x_rest` parameter
-- [ ] RBF low-order mode-basis redesign — see [`docs/rbf-mode-basis-redesign.md`](rbf-mode-basis-redesign.md)
+- [ ] RBF low-order mode-basis redesign — see [`docs/archive/rbf-mode-basis-redesign.md`](archive/rbf-mode-basis-redesign.md)
 - [x] All listed demos compile; `slab_prism_smoke` + `gaudi_tests` pass at t=0
 
 ---
