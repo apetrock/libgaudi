@@ -116,7 +116,7 @@ GAUDI_TEST(numeric_krylov_backends_test) {
 GAUDI_TEST(numeric_dupin_krylov_backends_test) {
   gaudi::duchamp::braid_planar_demo_config cfg =
       gaudi::duchamp::k_braid_planar_demo_default;
-  cfg.knot = {.name = "3_1"};
+  cfg.knot.spec = {.name = "3_1"};
   cfg.ccd_verbose = false;
   cfg.tp.line_search.verbose = false;
   auto demo = gaudi::duchamp::braid_planar_demo::create(cfg);
@@ -271,8 +271,8 @@ GAUDI_TEST(numeric_line_search_and_lbfgspp_test) {
 GAUDI_TEST(numeric_sobolev_lbfgs_knot_stepper_test) {
   gaudi::duchamp::braid_planar_demo_config cfg =
       gaudi::duchamp::k_braid_planar_demo_default;
-  cfg.knot = {.name = "3_1"};
-  cfg.wrap.frames = 0;
+  cfg.knot.spec = {.name = "3_1"};
+  cfg.knot.wrap.frames = 0;
   cfg.poly_substeps = 1;
   cfg.ccd_verbose = false;
   cfg.tp.line_search.verbose = false;
@@ -520,8 +520,8 @@ GAUDI_TEST(numeric_kernels_and_along_strand_quadric_test) {
   {
     gaudi::duchamp::braid_planar_demo_config c1 =
         gaudi::duchamp::k_braid_planar_demo_default;
-    c1.knot = {.name = "3_1"};
-    c1.wrap.frames = 0;
+    c1.knot.spec = {.name = "3_1"};
+    c1.knot.wrap.frames = 0;
     c1.poly_substeps = 1;
     c1.rod_radius = gaudi::real(0.015);
     c1.remesh.target_len = gaudi::real(0.04);
@@ -937,8 +937,8 @@ GAUDI_TEST(numeric_local_torus_fit_and_dupin_lift_test) {
         std::pair<const char *, std::vector<int>>{"pretzel", {-2, 7, -3, 13}}}) {
     gaudi::duchamp::braid_planar_demo_config bcfg =
         gaudi::duchamp::k_braid_planar_demo_default;
-    bcfg.knot = {.name = spec.first, .twists = spec.second};
-    bcfg.wrap.frames = 0;
+    bcfg.knot.spec = {.name = spec.first, .twists = spec.second};
+    bcfg.knot.wrap.frames = 0;
     bcfg.poly_substeps = 1;
     bcfg.ccd_verbose = false;
     bcfg.tp.cyclide.local_fit.shape = dupin_local_fit_shape::torus;
@@ -1208,8 +1208,8 @@ GAUDI_TEST(dupin_willmore_normal_inflation_test) {
 GAUDI_TEST(braid_pretzel_no_shock_or_stall_test) {
   gaudi::duchamp::braid_planar_demo_config cfg =
       gaudi::duchamp::k_braid_planar_demo_default;
-  cfg.knot = {.name = "pretzel", .twists = {-2, 7, -5, 11}};
-  cfg.wrap.frames = 0;
+  cfg.knot.spec = {.name = "pretzel", .twists = {-2, 7, -5, 11}};
+  cfg.knot.wrap.frames = 0;
   cfg.poly_substeps = 1;
   cfg.ccd_verbose = false;
   cfg.tp.line_search.verbose = false;
@@ -1376,8 +1376,8 @@ GAUDI_TEST(dupin_lie_dipole_primitive_circle_helix_and_bh_test) {
   {
     gaudi::duchamp::braid_planar_demo_config bcfg =
         gaudi::duchamp::k_braid_planar_demo_default;
-    bcfg.knot = {.name = "pretzel", .twists = {-1, -5, 2, 13, 1, -2, -6}};
-    bcfg.wrap.frames = 0;
+    bcfg.knot.spec = {.name = "pretzel", .twists = {-1, -5, 2, 13, 1, -2, -6}};
+    bcfg.knot.wrap.frames = 0;
     bcfg.poly_substeps = 1;
     bcfg.ccd_verbose = false;
     bcfg.lightfield.enable = false;

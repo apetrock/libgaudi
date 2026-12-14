@@ -10,6 +10,7 @@ Mirrors `.cursor/rules/*.mdc` so all agents follow the same repo conventions:
 2. **Reference papers (`reference/MANIFEST.md`)**: Before proposing or re-deriving a geometry/simulation method, skim `reference/MANIFEST.md` by tags/keywords, read `summary` and `maps_to`, and only open/extract PDFs (`python3 reference/pdf_text.py chunk reference/<file>.pdf`) when implementing details. Cite by title + filename.
 3. **Config initializers**: When writing or editing a config or target aggregate in C++, spell out **every** field in the designated initializer (including nested structs and zero/default values). Never omit knobs or silently change the user's tuned values.
 4. **Quaternionic catalog energies (TODO #1)**: Mandatory end-to-end gate in `docs/quaternionic_energy_pipeline.md`: continuous `E` → discrete residual → SymPy CoV + FD check → Python ADMM PASS → C++ `block_constraint` → headless probe → update `scripts/sympy/cr_poisson/MATH.md` §19.24 and `docs/TODO.md` #1. Do **not** route catalog energies through `frame_rows::set_spoke_targets`.
+5. **Reading queue (`reference/reading_lists/INDEX.md`)**: Periodically check `last_refreshed` (> 30 days) and remaining `queued` count (< 2). When stale/low, prompt the user to refresh with a new 4-paper monthly pack of non-SIGGRAPH geometry/physics/topology papers mapped to `libgaudi` (`reference/reading_lists/YYYY-MM.md`, with plain-English math guides and prototype hooks, avoiding duplicates in `reference/MANIFEST.md` and `INDEX.md`). Update paper statuses (`queued` / `reading` / `done` / `skipped`) when the user reads or finishes one.
 
 ## Directory Map & Breadcrumbs
 
@@ -26,7 +27,7 @@ Mirrors `.cursor/rules/*.mdc` so all agents follow the same repo conventions:
 | `src/` | Minimal `.cpp` files: explicit ARP instantiations + per-backend logger impls | **Active** | `cmake/gaudi_headless.cmake` |
 | `cmake/` | Modular CMake targets (`gaudi::core`, `gaudi::headless`, `gaudi::vermeer`, `gaudi::gl`) | **Active** | `CMakeLists.txt` |
 | `assets/` | Test `.obj` meshes (`models/obj/`) and knot/braid catalogs (`knots/`) | **Active** | `assets/README.md` |
-| `reference/` | Local geometry/physics paper PDFs + searchable index + `pdf_text.py` | **Active** | `reference/MANIFEST.md` |
+| `reference/` | Local geometry/physics paper PDFs + searchable index + reading queue + `pdf_text.py` | **Active** | `reference/MANIFEST.md`, `reference/reading_lists/INDEX.md` |
 | `ext/` | Submodules: `eigen`, `spectra`, `libvermeer`, `liblombardi`, `nanogui`, `nlohmann`, `SuiteSparse` | **Vendor** | `.gitmodules` |
 | `js/` | React Three Fiber + Emscripten WASM frontend (`@gaudi/physics-components`) | **Secondary** | `js/README.md`, `js/WASM_WORKFLOW.md` |
 | `notebooks/` | Exploratory Jupyter notebooks | **Scratch** | — |

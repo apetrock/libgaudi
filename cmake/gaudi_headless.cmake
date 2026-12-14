@@ -14,6 +14,7 @@ if(TARGET gaudi_headless)
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/gaudi_core.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/gaudi_arp_glue.cmake")
 
 get_filename_component(LIBGAUDI_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
@@ -23,7 +24,7 @@ add_library(gaudi_headless STATIC
 )
 add_library(gaudi::headless ALIAS gaudi_headless)
 
-target_link_libraries(gaudi_headless PUBLIC gaudi::core)
+target_link_libraries(gaudi_headless PUBLIC gaudi::core gaudi::arp_glue)
 gaudi_msvc_disable_parallel_cl_writers(gaudi_headless)
 
 message(STATUS "gaudi::headless configured (headless logger backends)")

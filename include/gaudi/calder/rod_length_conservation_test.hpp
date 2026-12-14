@@ -1,9 +1,8 @@
 #ifndef GAUDI_CALDER_ROD_LENGTH_CONSERVATION_TEST_HPP
 #define GAUDI_CALDER_ROD_LENGTH_CONSERVATION_TEST_HPP
 
-#include "gaudi/arp/hash_tree.hpp"
 #include "gaudi/asawa/rod/rod.hpp"
-#include "gaudi/arp/datums.hpp"
+#include "gaudi/calder/datums.hpp"
 #include "gaudi/calder/leaf_count.hpp"
 #include "gaudi/calder/tree_code.hpp"
 #include "gaudi/test/test.hpp"
@@ -20,11 +19,11 @@ namespace test {
 namespace {
 
 template <typename T>
-T t2_scalar_datum(calder::fast_summation<arp::T2>::Node_Type node_type,
+T t2_scalar_datum(calder::fast_summation<calder::T2>::Node_Type node_type,
                   index_t j, const std::vector<calder::datum::ptr> &data) {
   const typename calder::datum_t<T>::ptr F =
       std::static_pointer_cast<typename calder::datum_t<T>>(data[0]);
-  if (node_type == calder::fast_summation<arp::T2>::Node_Type::LEAF)
+  if (node_type == calder::fast_summation<calder::T2>::Node_Type::LEAF)
     return F->sorted_leaf_data()[j];
   return F->node_data()[j];
 }
@@ -59,16 +58,16 @@ real rod_recovered_scalar_length(asawa::rod::rod &R, const vec3 &pi, real eps) {
   std::vector<index_t> edge_ids(rverts.begin(), rverts.end());
   // Corner-id indexed lengths (same layout as integrate_over_rod / Darboux).
   const std::vector<real> &lc = R.l0();
-  arp::T2::ptr tree = arp::T2::create(edge_verts, x, 12);
-  calder::fast_summation<arp::T2> sum(*tree);
+  calder::T2::ptr tree = calder::T2::create(edge_verts, x, 12);
+  calder::fast_summation<calder::T2> sum(*tree);
   sum.bind(calder::scalar_datum::create(edge_ids, lc));
   std::vector<vec3> pov = {pi};
   std::vector<real> u = sum.calc<real>(
       pov,
       [](const index_t &i, const index_t &j, const vec3 &pi,
          const std::vector<calder::datum::ptr> &data,
-         calder::fast_summation<arp::T2>::Node_Type node_type,
-         const arp::T2 &tree) -> real {
+         calder::fast_summation<calder::T2>::Node_Type node_type,
+         const calder::T2 &tree) -> real {
         (void)i;
         (void)pi;
         (void)tree;
@@ -76,8 +75,8 @@ real rod_recovered_scalar_length(asawa::rod::rod &R, const vec3 &pi, real eps) {
       },
       [](const index_t &i, const index_t &j, const vec3 &pi,
          const std::vector<calder::datum::ptr> &data,
-         calder::fast_summation<arp::T2>::Node_Type node_type,
-         const arp::T2 &tree) -> real {
+         calder::fast_summation<calder::T2>::Node_Type node_type,
+         const calder::T2 &tree) -> real {
         (void)i;
         (void)pi;
         (void)tree;

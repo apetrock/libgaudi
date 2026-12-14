@@ -3,12 +3,12 @@
 
 /// 3D binary position-space BVH hierarchy for Euclidean Barnes–Hut (Biot–Savart,
 /// Shepard/biharmonic multipoles, conformal projection, and rot stiffness).
-/// Uses the same `arp::radix_tree_node` topology and O(N log N) BFS / O(N)
+/// Uses the same `radix_node` topology and O(N log N) BFS / O(N)
 /// reverse-BFS bottom-up reduction pattern as `lie_sphere_tree`, but operates
 /// natively in R^3 with tight AABB enclosing balls instead of lifting pure
 /// positions into 6D Lie-sphere space.
 
-#include "gaudi/arp/edge_cov_tree.hpp"
+#include "gaudi/albers/radix_tree_pod.hpp"
 #include "gaudi/common.h"
 
 #include <Eigen/Eigenvalues>
@@ -23,8 +23,8 @@ namespace albers {
 
 struct position_bvh {
   std::vector<index_t> indices_;
-  std::vector<arp::radix_tree_node> internal_nodes_;
-  std::vector<arp::radix_tree_node> leaf_nodes_;
+  std::vector<radix_node> internal_nodes_;
+  std::vector<radix_node> leaf_nodes_;
   std::vector<index_t> bfs_order_;
 
   std::vector<vec3> xyz_min_;
@@ -118,8 +118,8 @@ struct position_bvh {
     for (index_t i = 0; i < n; ++i) {
       leaf_nodes_[static_cast<size_t>(i)].start = i;
       leaf_nodes_[static_cast<size_t>(i)].end = i + 1;
-      leaf_nodes_[static_cast<size_t>(i)].split = arp::UNULL;
-      leaf_nodes_[static_cast<size_t>(i)].parent = arp::UNULL;
+      leaf_nodes_[static_cast<size_t>(i)].split = k_null_node;
+      leaf_nodes_[static_cast<size_t>(i)].parent = k_null_node;
     }
 
     auto fill_leaves = [&]() {
@@ -152,7 +152,7 @@ struct position_bvh {
     };
     std::vector<Frame> level, next;
     std::vector<ChildSlot> next_slots;
-    level.push_back({0, n - 1, 0, arp::UNULL});
+    level.push_back({0, n - 1, 0, k_null_node});
 
     while (!level.empty()) {
       for (const Frame &f : level)
@@ -209,7 +209,7 @@ struct position_bvh {
           }
         }
 
-        index_t m = arp::UNULL;
+        index_t m = k_null_node;
         if (split_ok && n_left > 0 && n_left < count) {
           std::stable_partition(
               indices_.begin() + f.s, indices_.begin() + f.e + 1,
@@ -275,11 +275,11 @@ struct position_bvh {
     for (size_t bi = bfs_order_.size(); bi-- > 0;) {
       const size_t uid = static_cast<size_t>(bfs_order_[bi]);
       const auto &node = internal_nodes_[uid];
-      if (node.split == arp::UNULL)
+      if (node.split == k_null_node)
         continue;
 
-      const bool ll = arp::left_leaf(node);
-      const bool rl = arp::right_leaf(node);
+      const bool ll = left_leaf(node);
+      const bool rl = right_leaf(node);
       const size_t l_idx = static_cast<size_t>(ll ? node.start : node.split);
       const size_t r_idx = static_cast<size_t>(rl ? node.end : (node.split + 1));
 
@@ -321,25 +321,25 @@ struct position_bvh {
         on_leaf(0, indices_[0]);
       return;
     }
-    arp::small_stack<index_t, 128> stack;
+    small_stack<index_t, 128> stack;
     stack.push_back(0);
     while (!stack.empty()) {
       const index_t nid = stack.back();
       stack.pop_back();
       const auto &node = internal_nodes_[static_cast<size_t>(nid)];
-      if (node.split == arp::UNULL)
+      if (node.split == k_null_node)
         continue;
       if (can_lump(nid)) {
         on_far(nid);
         continue;
       }
-      if (arp::left_leaf(node)) {
+      if (left_leaf(node)) {
         const index_t lid = node.start;
         on_leaf(lid, indices_[static_cast<size_t>(lid)]);
       } else {
         stack.push_back(node.split);
       }
-      if (arp::right_leaf(node)) {
+      if (right_leaf(node)) {
         const index_t lid = node.end;
         on_leaf(lid, indices_[static_cast<size_t>(lid)]);
       } else {

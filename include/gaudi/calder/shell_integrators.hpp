@@ -1,9 +1,8 @@
 #ifndef __SHELL_INTEGRATOR__
 #define __SHELL_INTEGRATOR__
 
-#include "gaudi/arp/arp.h"
-#include "gaudi/arp/hash_tree.hpp"
-#include "gaudi/arp/datums.hpp"
+#include "gaudi/calder/datums.hpp"
+#include "gaudi/calder/tree_port.hpp"
 #include "integrators.hpp"
 #include <algorithm>
 #include <cmath>
@@ -19,7 +18,7 @@ namespace gaudi
   namespace calder
   {
 
-    using Shell_Tree_Type = arp::T3;
+    using Shell_Tree_Type = calder::T3;
     using Shell_Sum_Type = calder::fast_summation<Shell_Tree_Type>;
 
     using Shell_Bind_Fcn =
@@ -45,7 +44,7 @@ namespace gaudi
       std::vector<index_t> face_map = M.get_face_map();
       auto face_ids_typed = M.get_face_range();
       std::vector<index_t> face_ids(face_ids_typed.begin(), face_ids_typed.end());
-      Shell_Tree_Type::ptr face_tree = arp::T3::create(face_vert_ids, x, 16);
+      Shell_Tree_Type::ptr face_tree = Shell_Tree_Type::create(face_vert_ids, x, 16);
       Shell_Sum_Type sum(*face_tree);
       bind_fcn(face_ids, sum);
 
@@ -538,13 +537,13 @@ namespace gaudi
       auto face_ids_typed = M.get_face_range();
       std::vector<index_t> face_ids(face_ids_typed.begin(), face_ids_typed.end());
 
-      Shell_Tree_Type::ptr face_tree = arp::T3::create(face_vert_ids, x, 16);
+      Shell_Tree_Type::ptr face_tree = Shell_Tree_Type::create(face_vert_ids, x, 16);
 
       // Step 1: Morton-sorted COM polyline (iterates all leaves in sorted order)
-      const auto &coms = face_tree->coms_;
-      for (size_t i = 0; i + 1 < coms.size(); i++) {
-        const vec3 &a = std::get<1>(coms[i]);
-        const vec3 &b = std::get<1>(coms[i + 1]);
+      const size_t n_leaves = face_tree->leaf_count();
+      for (size_t i = 0; i + 1 < n_leaves; i++) {
+        const vec3 a = face_tree->leaf_com(static_cast<index_t>(i));
+        const vec3 b = face_tree->leaf_com(static_cast<index_t>(i + 1));
         geometry_logger::line(a, b, morton_color);
       }
 
@@ -560,7 +559,7 @@ namespace gaudi
                         Shell_Sum_Type::Node_Type node_type,
                         const Shell_Sum_Type::Tree &tree) -> real
           {
-            const ext::extents_t &e = tree.bvh_.leaf[j];
+            const ext::extents_t &e = tree.leaf_bbox(j);
             geometry_logger::ext(e[0], e[1], near_color);
             return 0.0;
           },
@@ -569,7 +568,7 @@ namespace gaudi
                        Shell_Sum_Type::Node_Type node_type,
                        const Shell_Sum_Type::Tree &tree) -> real
           {
-            const ext::extents_t &e = tree.bvh_.internal[j];
+            const ext::extents_t &e = tree.internal_bbox(j);
             geometry_logger::ext(e[0], e[1], far_color);
             return 0.0;
           },

@@ -1,10 +1,9 @@
 #ifndef GAUDI_HEPWORTH_SLAB_PIERCE_STENCIL_HPP
 #define GAUDI_HEPWORTH_SLAB_PIERCE_STENCIL_HPP
 
-#include "gaudi/arp/arp.h"
-#include "gaudi/arp/ray_traversal.hpp"
 #include "gaudi/asawa/shell/datum_x.hpp"
 #include "gaudi/asawa/shell/shell.hpp"
+#include "gaudi/hepworth/constraints/slab/ray_index.hpp"
 #include "gaudi/smallvec.hpp"
 
 #include <algorithm>
@@ -137,14 +136,16 @@ inline bool shell_face_incident_to_vert(const asawa::shell::shell &shell,
   return found;
 }
 
-inline arp::bvh_tree<3>::ptr
-make_shell_face_bvh(asawa::shell::shell &shell,
-                    const std::vector<vec3> &x) {
+inline triangle_ray_index::ptr
+make_shell_face_bvh(asawa::shell::shell &shell, const std::vector<vec3> &x,
+                    triangle_ray_index::ptr index = nullptr) {
   const std::vector<index_t> face_verts = shell.get_face_vert_ids(true);
   if (face_verts.empty())
     return {};
-  arp::simplex_set<3> face_set(x, face_verts);
-  return arp::bvh_tree<3>::create(face_set);
+  if (!index)
+    index = make_default_triangle_ray_index();
+  index->update(x, face_verts);
+  return index;
 }
 
 inline index_t closest_triangle_vertex(const std::array<asawa::shell::VertId, 3> &tri,
@@ -184,13 +185,13 @@ inline index_t closest_triangle_vertex_excluding(
 
 struct slab_pierce_hit {
   asawa::shell::FaceId fi = asawa::shell::face_id(-1);
-  arp::ray_hit<3> hit{};
+  slab_ray_hit hit{};
 };
 
 inline std::optional<slab_pierce_hit>
 slab_pierce_hit_from_bvh(const asawa::shell::shell &shell,
                          const std::vector<index_t> &face_map,
-                         const arp::ray_hit<3> &hit) {
+                         const slab_ray_hit &hit) {
   if (!hit.valid || hit.id < 0 ||
       static_cast<size_t>(hit.id) >= face_map.size()) {
     return std::nullopt;
@@ -216,14 +217,14 @@ inline bool slab_pierce_hit_is_self(const asawa::shell::shell &shell,
                                     const slab_pierce_hit &mapped,
                                     const vec3 &origin,
                                     const std::vector<vec3> &x, real min_spine,
-                                    real slop, const arp::Ray &ray) {
+                                    real slop, const slab_ray &ray) {
   if (shell_face_incident_to_vert(shell, mapped.fi, foot)) {
     return true;
   }
   if ((mapped.hit.point - origin).norm() < min_spine) {
     return true;
   }
-  if (arp::ray_distance_to_point(ray, mapped.hit.point) > slop + real(1e-4)) {
+  if (slab_ray_distance_to_point(ray, mapped.hit.point) > slop + real(1e-4)) {
     return true;
   }
   const auto tri = shell.get_tri(mapped.fi);
@@ -245,7 +246,7 @@ inline std::optional<slab_pierce_hit>
 ray_pierce_slab_shell(const asawa::shell::shell &shell,
                       asawa::shell::VertId foot, const vec3 &origin,
                       const vec3 &n_out, const std::vector<vec3> &x,
-                      const arp::bvh_tree<3> &face_tree,
+                      const triangle_ray_index &face_tree,
                       const std::vector<index_t> &face_map,
                       const slab_pierce_config &cfg, real t_min,
                       real avg_edge_length) {
@@ -255,13 +256,12 @@ ray_pierce_slab_shell(const asawa::shell::shell &shell,
       std::max(cfg.self_skip_tol, cfg.t_min_scale * avg_edge_length);
   const real lift =
       std::max(t_min * real(2.0), cfg.origin_lift_frac * avg_edge_length);
-  const arp::Ray ray(origin + n_out * lift, -n_out, t_min, cfg.t_max);
+  const slab_ray ray(origin + n_out * lift, -n_out, t_min, cfg.t_max);
 
-  std::vector<arp::ray_hit<3>> hits =
-      arp::ray_slop_pierce_tree(face_tree, ray, slop);
-  arp::ray_hits_make_min_heap(hits, &ray);
+  std::vector<slab_ray_hit> hits = face_tree.ray_slop_pierce(ray, slop);
+  slab_ray_hits_make_min_heap(hits, &ray);
   while (!hits.empty()) {
-    const arp::ray_hit<3> h = arp::ray_hits_pop_min(hits, &ray);
+    const slab_ray_hit h = slab_ray_hits_pop_min(hits, &ray);
     const auto mapped = slab_pierce_hit_from_bvh(shell, face_map, h);
     if (!mapped) {
       continue;
@@ -303,7 +303,7 @@ antipodal_pierce_vertex(const asawa::shell::shell &shell,
 inline slab_ray_pierce_diagnosis
 diagnose_slab_ray_pierce(const asawa::shell::shell &shell,
                          asawa::shell::VertId foot, const std::vector<vec3> &x,
-                         const arp::bvh_tree<3> &face_tree,
+                         const triangle_ray_index &face_tree,
                          const std::vector<index_t> &face_map,
                          const slab_pierce_config &cfg, real avg_edge_length) {
   slab_ray_pierce_diagnosis diag;
@@ -321,12 +321,11 @@ diagnose_slab_ray_pierce(const asawa::shell::shell &shell,
       std::max(cfg.fat_ray_radius_scale * avg_edge_length, real(1e-10));
   const real lift =
       std::max(t_min * real(2.0), cfg.origin_lift_frac * avg_edge_length);
-  const arp::Ray ray(origin + n_out * lift, -n_out, t_min, cfg.t_max);
+  const slab_ray ray(origin + n_out * lift, -n_out, t_min, cfg.t_max);
 
-  const std::vector<arp::ray_hit<3>> raw =
-      arp::ray_slop_pierce_tree(face_tree, ray, slop);
+  const std::vector<slab_ray_hit> raw = face_tree.ray_slop_pierce(ray, slop);
   diag.fat_ray_candidates = static_cast<int>(raw.size());
-  for (const arp::ray_hit<3> &h : raw) {
+  for (const slab_ray_hit &h : raw) {
     const auto mapped = slab_pierce_hit_from_bvh(shell, face_map, h);
     if (!mapped) {
       continue;
@@ -345,8 +344,8 @@ diagnose_slab_ray_pierce(const asawa::shell::shell &shell,
     const auto tri = shell.get_tri(fi);
     for (int di = 0; di < 2; ++di) {
       const vec3 dir = (di == 0) ? -n_out : n_out;
-      const arp::Ray ray(origin, dir, t_min, cfg.t_max);
-      const auto h = arp::ray_pierce_triangle(
+      const slab_ray ray(origin, dir, t_min, cfg.t_max);
+      const auto h = slab_ray_pierce_triangle(
           ray, x[static_cast<size_t>(tri[0])], x[static_cast<size_t>(tri[1])],
           x[static_cast<size_t>(tri[2])], static_cast<index_t>(leaf));
       if (!h)
@@ -384,7 +383,7 @@ inline slab_pierce_result
 build_slab_pierce_stencil(const asawa::shell::shell &shell,
                           asawa::shell::VertId foot,
                           const std::vector<vec3> &x,
-                          const arp::bvh_tree<3> &face_tree,
+                          const triangle_ray_index &face_tree,
                           const std::vector<index_t> &face_map,
                           const slab_pierce_config &cfg,
                           real avg_edge_length) {
@@ -428,7 +427,7 @@ build_slab_pierce_stencil(const asawa::shell::shell &shell,
       avg_edge_length);
   if (pierce_hit) {
     const asawa::shell::FaceId fi = pierce_hit->fi;
-    const arp::ray_hit<3> &hit = pierce_hit->hit;
+    const slab_ray_hit &hit = pierce_hit->hit;
     out.hit_face = static_cast<index_t>(fi);
     out.ray_t = hit.t_ray;
     const auto tri = shell.get_tri(fi);

@@ -405,11 +405,11 @@ struct sheet_bh_tree {
     std::vector<int> lprim(n);
     for (size_t k = 0; k < n; ++k)
       lprim[k] = static_cast<int>(tree.get_index(k));
-    prim_min = arp::build_pyramid(
+    prim_min = build_radix_pyramid(
         lprim, tree.internal_nodes_, tree.leaf_nodes_,
         [](int a, int b) { return std::min(a, b); },
         std::numeric_limits<int>::max());
-    prim_max = arp::build_pyramid(
+    prim_max = build_radix_pyramid(
         lprim, tree.internal_nodes_, tree.leaf_nodes_,
         [](int a, int b) { return std::max(a, b); },
         std::numeric_limits<int>::lowest());
@@ -431,10 +431,10 @@ struct sheet_bh_tree {
       leps[k] = w * shep_eps2[prim];
       lH[k] = w * H_sigma[prim];
     }
-    eps2_sum = arp::build_pyramid(
+    eps2_sum = build_radix_pyramid(
         leps, tree.internal_nodes_, tree.leaf_nodes_,
         [](real a, real b) { return a + b; }, real(0));
-    H_sum = arp::build_pyramid(
+    H_sum = build_radix_pyramid(
         lH, tree.internal_nodes_, tree.leaf_nodes_,
         [](const mat6 &a, const mat6 &b) { return mat6(a + b); },
         mat6::Zero());
@@ -480,13 +480,13 @@ struct sheet_bh_tree {
     }
 
     real best_d2 = std::numeric_limits<real>::infinity();
-    arp::small_stack<index_t, 128> stack;
+    small_stack<index_t, 128> stack;
     stack.push_back(0);
     while (!stack.empty()) {
       const index_t nid = stack.back();
       stack.pop_back();
       const auto &node = tree.internal_nodes_[static_cast<size_t>(nid)];
-      if (node.split == arp::UNULL)
+      if (node.split == k_null_node)
         continue;
       if (box_dist2(xi, xyz_min[static_cast<size_t>(nid)],
                     xyz_max[static_cast<size_t>(nid)]) >= best_d2)
@@ -504,8 +504,8 @@ struct sheet_bh_tree {
         }
       };
       // Visit closer child first for tighter branch-and-bound pruning
-      const bool ll = arp::left_leaf(node);
-      const bool rl = arp::right_leaf(node);
+      const bool ll = left_leaf(node);
+      const bool rl = right_leaf(node);
       const index_t li = ll ? node.start : node.split;
       const index_t ri = rl ? node.end : (node.split + 1);
       const real dl = ll ? (pts[static_cast<size_t>(tree.get_index(static_cast<size_t>(li)))] - xi).squaredNorm()
@@ -543,13 +543,13 @@ struct sheet_bh_tree {
 
     real best_d2 = std::numeric_limits<real>::infinity();
     size_t best_j = 0;
-    arp::small_stack<index_t, 128> stack;
+    small_stack<index_t, 128> stack;
     stack.push_back(0);
     while (!stack.empty()) {
       const index_t nid = stack.back();
       stack.pop_back();
       const auto &node = tree.internal_nodes_[static_cast<size_t>(nid)];
-      if (node.split == arp::UNULL)
+      if (node.split == k_null_node)
         continue;
       if (box_dist2(xi, xyz_min[static_cast<size_t>(nid)],
                     xyz_max[static_cast<size_t>(nid)]) >= best_d2)
@@ -570,8 +570,8 @@ struct sheet_bh_tree {
             stack.push_back(idx_val);
         }
       };
-      const bool ll = arp::left_leaf(node);
-      const bool rl = arp::right_leaf(node);
+      const bool ll = left_leaf(node);
+      const bool rl = right_leaf(node);
       const index_t li = ll ? node.start : node.split;
       const index_t ri = rl ? node.end : (node.split + 1);
       const real dl =
@@ -608,13 +608,13 @@ struct sheet_bh_tree {
           out.push_back(j);
       return;
     }
-    arp::small_stack<index_t, 128> stack;
+    small_stack<index_t, 128> stack;
     stack.push_back(0);
     while (!stack.empty()) {
       const index_t nid = stack.back();
       stack.pop_back();
       const auto &node = tree.internal_nodes_[static_cast<size_t>(nid)];
-      if (node.split == arp::UNULL)
+      if (node.split == k_null_node)
         continue;
       if (box_dist2(xi, xyz_min[static_cast<size_t>(nid)],
                     xyz_max[static_cast<size_t>(nid)]) > r2)
@@ -631,8 +631,8 @@ struct sheet_bh_tree {
             stack.push_back(idx_val);
         }
       };
-      const bool ll = arp::left_leaf(node);
-      const bool rl = arp::right_leaf(node);
+      const bool ll = left_leaf(node);
+      const bool rl = right_leaf(node);
       visit_child(ll, ll ? node.start : node.split);
       visit_child(rl, rl ? node.end : (node.split + 1));
     }
@@ -673,13 +673,13 @@ struct sheet_bh_tree {
       const real lim = real(2) * best_R;
       return b2 >= lim * lim;
     };
-    arp::small_stack<index_t, 128> stack;
+    small_stack<index_t, 128> stack;
     stack.push_back(0);
     while (!stack.empty()) {
       const index_t nid = stack.back();
       stack.pop_back();
       const auto &node = tree.internal_nodes_[static_cast<size_t>(nid)];
-      if (node.split == arp::UNULL)
+      if (node.split == k_null_node)
         continue;
       if (node_prune(box_dist2(xi, xyz_min[static_cast<size_t>(nid)],
                                xyz_max[static_cast<size_t>(nid)])))
@@ -694,8 +694,8 @@ struct sheet_bh_tree {
             stack.push_back(idx_val);
         }
       };
-      const bool ll = arp::left_leaf(node);
-      const bool rl = arp::right_leaf(node);
+      const bool ll = left_leaf(node);
+      const bool rl = right_leaf(node);
       const index_t li = ll ? node.start : node.split;
       const index_t ri = rl ? node.end : (node.split + 1);
       const real dl =
@@ -849,19 +849,19 @@ struct bih_bh_tree {
       lcp2[k] = c * p.squaredNorm();
       lcpp[k] = c * (p * p.transpose());
     }
-    c_sum = arp::build_pyramid(
+    c_sum = build_radix_pyramid(
         lc, tree.internal_nodes_, tree.leaf_nodes_,
         [](real a, real b) { return a + b; }, real(0));
-    c_abs_sum = arp::build_pyramid(
+    c_abs_sum = build_radix_pyramid(
         lca, tree.internal_nodes_, tree.leaf_nodes_,
         [](real a, real b) { return a + b; }, real(0));
-    cp_sum = arp::build_pyramid(
+    cp_sum = build_radix_pyramid(
         lcp, tree.internal_nodes_, tree.leaf_nodes_,
         [](const vec3 &a, const vec3 &b) { return vec3(a + b); }, vec3::Zero());
-    cp2_sum = arp::build_pyramid(
+    cp2_sum = build_radix_pyramid(
         lcp2, tree.internal_nodes_, tree.leaf_nodes_,
         [](real a, real b) { return a + b; }, real(0));
-    cpp_sum = arp::build_pyramid(
+    cpp_sum = build_radix_pyramid(
         lcpp, tree.internal_nodes_, tree.leaf_nodes_,
         [](const mat3 &a, const mat3 &b) { return mat3(a + b); },
         mat3::Zero());
@@ -4309,13 +4309,13 @@ struct dupin_field {
         if (use_bih) {
           const auto &inodes = bih_bh.tree.internal_nodes_;
           if (bh_eps > real(0) && !inodes.empty()) {
-            arp::small_stack<index_t, 128> stack;
+            small_stack<index_t, 128> stack;
             stack.push_back(0);
             while (!stack.empty()) {
               const index_t nid_i = stack.back();
               stack.pop_back();
               const auto &node = inodes[static_cast<size_t>(nid_i)];
-              if (node.split == arp::UNULL)
+              if (node.split == k_null_node)
                 continue;
               const size_t nid = static_cast<size_t>(nid_i);
               const auto &mp = bih_bh.node_mp[nid];
@@ -4337,13 +4337,13 @@ struct dupin_field {
                   brick_far.push_back(nid_i);
                 continue;
               }
-              if (arp::left_leaf(node)) {
+              if (left_leaf(node)) {
                 brick_near.push_back(
                     bih_bh.tree.get_index(static_cast<size_t>(node.start)));
               } else {
                 stack.push_back(node.split);
               }
-              if (arp::right_leaf(node)) {
+              if (right_leaf(node)) {
                 brick_near.push_back(
                     bih_bh.tree.get_index(static_cast<size_t>(node.end)));
               } else {
@@ -4420,13 +4420,13 @@ struct dupin_field {
           // darbou_sheet Shepard with 4x4x4 brick opening cache
           const auto &inodes = sheet_bh.tree.internal_nodes_;
           if (bh_eps > real(0) && !inodes.empty()) {
-            arp::small_stack<index_t, 128> stack;
+            small_stack<index_t, 128> stack;
             stack.push_back(0);
             while (!stack.empty()) {
               const index_t nid_i = stack.back();
               stack.pop_back();
               const auto &node = inodes[static_cast<size_t>(nid_i)];
-              if (node.split == arp::UNULL)
+              if (node.split == k_null_node)
                 continue;
               const size_t nid = static_cast<size_t>(nid_i);
               const auto &mp = sheet_bh.node_mp[nid];
@@ -4440,13 +4440,13 @@ struct dupin_field {
                   brick_far.push_back(nid_i);
                 continue;
               }
-              if (arp::left_leaf(node)) {
+              if (left_leaf(node)) {
                 brick_near.push_back(
                     sheet_bh.tree.get_index(static_cast<size_t>(node.start)));
               } else {
                 stack.push_back(node.split);
               }
-              if (arp::right_leaf(node)) {
+              if (right_leaf(node)) {
                 brick_near.push_back(
                     sheet_bh.tree.get_index(static_cast<size_t>(node.end)));
               } else {

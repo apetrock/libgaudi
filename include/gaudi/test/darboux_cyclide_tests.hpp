@@ -184,7 +184,7 @@ GAUDI_TEST(calder_shell_tree_node_data_matches_leaf_sums) {
 
   calder::Shell_Tree_Type::ptr tree =
       calder::Shell_Tree_Type::create(face_vert_ids, x, 16);
-  const arp::tree_view view = arp::make_tree_view(*tree);
+  const calder::bvh_view &view = tree->view();
 
   auto area_datum = calder::scalar_datum::create(face_ids, areas);
   auto normal_datum = calder::vec3_datum::create(face_ids, weighted_normals);
@@ -198,16 +198,16 @@ GAUDI_TEST(calder_shell_tree_node_data_matches_leaf_sums) {
   real max_com_error = 0.0;
   int checked_nodes = 0;
   for (index_t node_id = 0;
-       node_id < static_cast<index_t>(view.internal_count()); ++node_id) {
+       node_id < static_cast<index_t>(view.internal_count); ++node_id) {
     real exact_area = 0.0;
     vec3 exact_normal = vec3::Zero();
     vec3 exact_com_numer = vec3::Zero();
 
     for (index_t leaf_id = 0;
-         leaf_id < static_cast<index_t>(view.leaf_count()); ++leaf_id) {
+         leaf_id < static_cast<index_t>(view.leaf_count); ++leaf_id) {
       index_t parent = view.leaf_parent(leaf_id);
       bool in_subtree = false;
-      while (parent != arp::UNULL) {
+      while (parent != calder::k_null_node) {
         if (parent == node_id) {
           in_subtree = true;
           break;
@@ -278,7 +278,7 @@ GAUDI_TEST(calder_shell_leaf_normal_data_matches_face_indices) {
 
   calder::Shell_Tree_Type::ptr tree =
       calder::Shell_Tree_Type::create(face_vert_ids, x, 16);
-  const arp::tree_view view = arp::make_tree_view(*tree);
+  const calder::bvh_view &view = tree->view();
 
   calder::Shell_Sum_Type sum(*tree);
   sum.bind(calder::vec3_datum::create(face_ids, synthetic_normal));
@@ -291,7 +291,7 @@ GAUDI_TEST(calder_shell_leaf_normal_data_matches_face_indices) {
   real max_area_error = 0.0;
   int checked = 0;
   for (index_t leaf_id = 0;
-       leaf_id < static_cast<index_t>(view.leaf_count()); ++leaf_id) {
+       leaf_id < static_cast<index_t>(view.leaf_count); ++leaf_id) {
     const index_t orig = view.get_index(leaf_id);
     const index_t face = face_ids[orig];
 
@@ -332,13 +332,13 @@ GAUDI_TEST(calder_shell_bh_traversal_covers_each_leaf_once) {
   std::vector<vec3> centers = asawa::shell::face_centers(M, x);
   calder::Shell_Tree_Type::ptr tree =
       calder::Shell_Tree_Type::create(face_vert_ids, x, 16);
-  const arp::tree_view view = arp::make_tree_view(*tree);
+  const calder::bvh_view &view = tree->view();
 
   auto mark_subtree = [&](index_t node_id, std::vector<int> &counts) {
     for (index_t leaf_id = 0;
-         leaf_id < static_cast<index_t>(view.leaf_count()); ++leaf_id) {
+         leaf_id < static_cast<index_t>(view.leaf_count); ++leaf_id) {
       index_t parent = view.leaf_parent(leaf_id);
-      while (parent != arp::UNULL) {
+      while (parent != calder::k_null_node) {
         if (parent == node_id) {
           counts[leaf_id] += 1;
           break;
@@ -352,7 +352,7 @@ GAUDI_TEST(calder_shell_bh_traversal_covers_each_leaf_once) {
   int max_misses = 0;
   int max_duplicates = 0;
   for (size_t qi = 0; qi < std::min<size_t>(centers.size(), 16); ++qi) {
-    std::vector<int> counts(view.leaf_count(), 0);
+    std::vector<int> counts(view.leaf_count, 0);
     calder::traverse_bh_opening(
         *tree, static_cast<index_t>(qi), centers[qi], eps,
         [&](index_t node_id, index_t, const vec3 &) {

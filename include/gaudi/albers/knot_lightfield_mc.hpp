@@ -32,7 +32,6 @@
 
 #include "gaudi/albers/conformal_seifert_energy.hpp"
 #include "gaudi/albers/dupin_field.hpp"
-#include "gaudi/arp/arp.h"
 #include "gaudi/calder/integrators.hpp"
 #include "gaudi/common.h"
 #include "gaudi/geometry_logger.hpp"
@@ -181,9 +180,9 @@ struct knot_lightfield_mc_stats {
 
 namespace detail_lf {
 
-/// Build spanning-cone triangle soup `arp::T3` for a set of closed loops so
+/// Build spanning-cone triangle soup `calder::T3` for a set of closed loops so
 /// `calder::fast_winding` computes Barill et al. 2018 fast solid angles Ω(x).
-inline arp::T3::ptr
+inline calder::T3::ptr
 build_spanning_cone_tree(const std::vector<std::vector<vec3>> &loops) {
   vec3 apex = vec3::Zero();
   size_t total_v = 0;
@@ -224,7 +223,7 @@ build_spanning_cone_tree(const std::vector<std::vector<vec3>> &loops) {
   }
   if (face_vert_ids.size() < 3)
     return nullptr;
-  return arp::T3::create(face_vert_ids, verts, 16);
+  return calder::T3::create(face_vert_ids, verts, 16);
 }
 
 /// Evaluate harmonic solid-angle potential Ω(x) ∈ (-2π, 2π] at `queries` via

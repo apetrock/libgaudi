@@ -28,10 +28,11 @@ Deeper subsystem guides: [`hepworth/AGENTS.md`](hepworth/AGENTS.md) | [`duchamp/
 - **`rod/`**: Cosserat rod (`rod.hpp`), dynamic split/collapse (`dynamic.hpp`), dataless datums (`rod_datums.hpp`), Procrustes residual forest (`residual_forest.hpp`).
 - **`graph/`**: Generic graph container (`graph.hpp`).
 
-### `arp/` — Spatial Acceleration & Queries (16 headers)
+### `arp/` — Spatial Acceleration & Queries (15 headers, isolated behind `gaudi::arp_glue`)
 - `aabb.hpp`, `morton.hpp`, `hash_tree.hpp`, `simplex_set.hpp`, `tree_view.hpp`, `brute_force*.hpp`: BVH / Morton-sorted trees over `SimplexView` concepts.
 - `ray_simplex.hpp`, `ray_traversal.hpp`, `disk_triangle_hit.hpp`, `pairwise_tests.hpp`, `edge_cov_tree.hpp`: Intersection, nearest-neighbor, and covariance tree queries.
 - `procrustes_pyramid.hpp`: Hierarchical Procrustes pyramid (`docs/procrustes_pyramid_tdd.md`).
+- **Port/Glue Boundary (`include/gaudi/glue/`, `src/glue/`, `cmake/gaudi_arp_glue.cmake`)**: Domain crates (`asawa`, `hepworth`, `calder`, `albers`, `kusama`, `windychien`, `vermeer`) stay header-only with **zero `arp` includes**, talking to crate-owned non-templated ports (`asawa/spatial_index.hpp`, `hepworth/constraints/slab/ray_index.hpp`, `calder/tree_port.hpp` + `calder/datums.hpp`, `albers/radix_tree_pod.hpp`). Concrete `arp` adapters compile once in `gaudi::arp_glue` (and serve as the FFI seam for a future Rust `gaudi-arp` crate).
 - *Build note*: Explicit instantiations live in `src/gaudi_arp_instantiations.cpp`.
 
 ### `albers/` — Geometric Fitting & Lie-Sphere / Contact Energies (22 headers)
@@ -55,8 +56,9 @@ Deeper subsystem guides: [`hepworth/AGENTS.md`](hepworth/AGENTS.md) | [`duchamp/
 - `medial_axis_project.hpp`, `medial_axis_scene.hpp`, `medial_duchamp_host.hpp`: Specialized viewer for medial-axis estimation.
 - `vermeer_config.hpp`, `scene_frame.hpp`, `scene_obb.hpp`, `bbox_framing.hpp`, `obj_dump.hpp`, `se3.hpp`, `dual_quat.hpp`, `transition.hpp`: Camera framing, snapshots, OBJ dumps, and recording hooks.
 
-### `windychien/` — Knots & Braids (2 headers)
-- `windychien/braid.hpp`, `windychien/catalog.hpp`: Loads knots/braids from `assets/knots/` (`braids.json`, `ht_braids.json`, `stoimenov_braid.out`) or builds procedural weaves (`"plain_weave"`, `"random"`).
+### `windychien/` — Knots & Braids (6 headers)
+- `windychien/braid.hpp`, `windychien/catalog.hpp`: Loads knots/braids from `assets/knots/` (`braids.json`, `ht_braids.json`, `stoimenov_braid.out`), builds procedural knots/weaves (`"plain_weave"`, `"triangles"`, `"random"`, `"torus"`, `"rational"`, `"pretzel"`), and constructs Cromwell `arc_grid_diagram`s.
+- `windychien/planar_rod.hpp`, `windychien/layout.hpp`, `windychien/wrap.hpp`, `windychien/knot_config.hpp`: Converts `windychien::braid` into planar rods, zero-twist 3D/arc layouts (`sphere_circle`, `baseball_seam`, `saddle`, `torus_sleeve`, `stadium`, `planar_annulus`, `arc_grid`, `arc_book`), intro wrap animations, and the bundled `knot_config`.
 
 ### Legacy Siblings Outside `include/gaudi/`
 - `include/GaudiGraphics/` and `include/GaudiMath/`: Legacy OpenGL/NanoGUI viewer and old math typedefs (only used by legacy GL projects or WASM). New code uses `include/gaudi/common.h` and `include/gaudi/vermeer/`.

@@ -12,10 +12,7 @@
 #include "gaudi/asawa/rod/dynamic.hpp"
 #include "gaudi/asawa/rod/rod.hpp"
 #include "gaudi/common.h"
-#include "gaudi/duchamp/braid_planar_rod.hpp"
 #include "gaudi/duchamp/demo_log.hpp"
-#include "gaudi/duchamp/braid_sphere_rod.hpp"
-#include "gaudi/duchamp/braid_wrap_tween.hpp"
 #include "gaudi/duchamp/demo_snapshots.hpp"
 #include "gaudi/duchamp/demo_trait.hpp"
 #include "gaudi/duchamp/modules/ccd_step.hpp"
@@ -29,8 +26,7 @@
 #include "gaudi/hepworth/blocks/rod_velocity_block.hpp"
 #include "gaudi/hepworth/constraints/bundles.hpp"
 #include "gaudi/hepworth/nodes/solver_builder.hpp"
-#include "gaudi/windychien/braid.hpp"
-#include "gaudi/windychien/catalog.hpp"
+#include "gaudi/windychien/knot_config.hpp"
 
 namespace gaudi {
 namespace duchamp {
@@ -105,34 +101,219 @@ inline const albers::dupin_local_fit_config k_braid_base_local_fit{
         },
 };
 
+namespace braid_color_detail {
+
+inline vec3 hsv_to_rgb(real h, real s, real v) {
+  h = h - std::floor(h);
+  const real h6 = real(6) * h;
+  const int sec = static_cast<int>(std::floor(h6)) % 6;
+  const real f = h6 - std::floor(h6);
+  const real p = v * (real(1) - s);
+  const real q = v * (real(1) - s * f);
+  const real t = v * (real(1) - s * (real(1) - f));
+  switch (sec) {
+  case 0:
+    return vec3(v, t, p);
+  case 1:
+    return vec3(q, v, p);
+  case 2:
+    return vec3(p, v, t);
+  case 3:
+    return vec3(p, q, v);
+  case 4:
+    return vec3(t, p, v);
+  default:
+    return vec3(v, p, q);
+  }
+}
+
+inline vec3 loop_color(size_t idx, const std::vector<vec3> &palette,
+                       const vec3 &fallback) {
+  if (idx < palette.size()) {
+    return palette[idx];
+  }
+  if (palette.empty() && idx == 0) {
+    return fallback;
+  }
+  // Golden-angle HSV sequence for additional link components beyond palette.
+  const real h = std::fmod(real(0.08) + real(idx) * real(0.6180339887498949),
+                           real(1));
+  const real s = (idx % 2 == 0) ? real(0.78) : real(0.64);
+  const real v = (idx % 3 == 0) ? real(0.94) : real(0.84);
+  return hsv_to_rgb(h, s, v);
+}
+
+inline std::vector<vec3> assign_loop_colors(const asawa::rod::rod &rod,
+                                            const std::vector<vec3> &palette,
+                                            const vec3 &fallback) {
+  const size_t n = rod.corner_count();
+  std::vector<vec3> cols(n, fallback);
+  if (n == 0) {
+    return cols;
+  }
+  std::vector<uint8_t> visited(n, 0);
+  size_t comp_idx = 0;
+  for (size_t start = 0; start < n; ++start) {
+    if (visited[start]) {
+      continue;
+    }
+    const auto c_start = asawa::rod::corner_id(static_cast<int>(start));
+    if (rod.next(c_start) < asawa::rod::corner_id(0) &&
+        rod.prev(c_start) < asawa::rod::corner_id(0)) {
+      visited[start] = 1;
+      continue;
+    }
+    // Rewind to open chain head if the component is open.
+    int head = static_cast<int>(start);
+    for (size_t step = 0; step < n; ++step) {
+      const int p = static_cast<int>(rod.prev(asawa::rod::corner_id(head)));
+      if (p < 0 || static_cast<size_t>(p) >= n ||
+          p == static_cast<int>(start)) {
+        break;
+      }
+      head = p;
+    }
+    const vec3 col = loop_color(comp_idx++, palette, fallback);
+    int cur = head;
+    for (size_t step = 0; step < n; ++step) {
+      if (cur < 0 || static_cast<size_t>(cur) >= n ||
+          visited[static_cast<size_t>(cur)]) {
+        break;
+      }
+      visited[static_cast<size_t>(cur)] = 1;
+      cols[static_cast<size_t>(cur)] = col;
+      cur = static_cast<int>(rod.next(asawa::rod::corner_id(cur)));
+    }
+  }
+  return cols;
+}
+
+inline std::vector<vec3> assign_wrap_colors(const asawa::rod::rod &wrap_rod,
+                                            const windychien::braid &b,
+                                            const std::vector<vec3> &palette,
+                                            const vec3 &fallback,
+                                            bool mobius_close = false) {
+  const size_t n = wrap_rod.corner_count();
+  bool has_open_ends = false;
+  for (size_t i = 0; i < n; ++i) {
+    const auto ci = asawa::rod::corner_id(static_cast<int>(i));
+    if (wrap_rod.next(ci) >= asawa::rod::corner_id(0) &&
+        wrap_rod.prev(ci) < asawa::rod::corner_id(0)) {
+      has_open_ends = true;
+      break;
+    }
+  }
+  if (!has_open_ends) {
+    return assign_loop_colors(wrap_rod, palette, fallback);
+  }
+
+  const std::vector<int> end_rows = windychien::braid_end_rows(b, mobius_close);
+  const int ns = b.strands;
+  std::vector<size_t> strand_comp(static_cast<size_t>(ns), 0);
+  std::vector<uint8_t> seen_s(static_cast<size_t>(ns), 0);
+  size_t comp_idx = 0;
+  for (int s = 0; s < ns; ++s) {
+    if (seen_s[static_cast<size_t>(s)]) {
+      continue;
+    }
+    int cur = s;
+    for (int step = 0; step < ns; ++step) {
+      if (cur < 0 || cur >= ns || seen_s[static_cast<size_t>(cur)]) {
+        break;
+      }
+      seen_s[static_cast<size_t>(cur)] = 1;
+      strand_comp[static_cast<size_t>(cur)] = comp_idx;
+      cur = end_rows[static_cast<size_t>(cur)];
+    }
+    ++comp_idx;
+  }
+
+  std::vector<vec3> cols(n, fallback);
+  size_t chain_idx = 0;
+  for (size_t i = 0; i < n; ++i) {
+    const auto ci = asawa::rod::corner_id(static_cast<int>(i));
+    if (wrap_rod.next(ci) < asawa::rod::corner_id(0) ||
+        wrap_rod.prev(ci) >= asawa::rod::corner_id(0)) {
+      continue;
+    }
+    const size_t cid =
+        (chain_idx < strand_comp.size()) ? strand_comp[chain_idx] : chain_idx;
+    const vec3 col = loop_color(cid, palette, fallback);
+    int cur = static_cast<int>(i);
+    for (size_t step = 0; step < n; ++step) {
+      if (cur < 0 || static_cast<size_t>(cur) >= n) {
+        break;
+      }
+      cols[static_cast<size_t>(cur)] = col;
+      cur = static_cast<int>(wrap_rod.next(asawa::rod::corner_id(cur)));
+    }
+    ++chain_idx;
+  }
+  return cols;
+}
+
+} // namespace braid_color_detail
+
 struct braid_planar_demo_config {
-  //windychien::knot_spec knot{.name = "K11a359"};
-  //windychien::knot_spec knot{.name = "T15_14"};
-  //windychien::knot_spec knot{.name = "10_137"};
-  //windychien::knot_spec knot{.name = "K15a41275"};
-  //windychien::knot_spec knot{.name = "K11a359"};
-  //windychien::knot_spec knot{.name = "K11n19"};
-  //windychien::knot_spec knot{.name = "K11n42"};
-  //windychien::knot_spec knot{.name = "K11n101"};
-  //windychien::knot_spec knot{.name = "K11n170"};
-  //windychien::knot_spec knot{.name = "4_1"};
-  //windychien::knot_spec knot{.name = "10_1"}; // 8-twist knot (n=8 half-twists)
-  
-  //windychien::knot_spec knot{.name = "bowline_6_3"}; // closed bowline, OVER bottom rim (= 6_3)
-  //windychien::knot_spec knot{.name = "bowline"}; // closed bowline, through loop UNDER bottom rim (= 8_20)
-
-
-  windychien::knot_spec knot{.name = "random", .strands = 6, .frames = 500};
-  //windychien::knot_spec knot{.name = "torus", .strands = 5, .frames = 7};
-  //windychien::knot_spec knot{.name = "rational", .strands = 17, .frames = 2}; // 17/2 (= 10_1)
-  //windychien::knot_spec knot{.name = "pretzel", .twists = {3, -3, 2}}; // (= 8_20)
-  //windychien::knot_spec knot{.name = "pretzel", .twists = {4, -6, 7}};
-  //windychien::knot_spec knot{.name = "pretzel", .twists = {-2, 7, -5, 11}};
-  //windychien::knot_spec knot{.name = "pretzel", .twists = {-3, -2, 5, 13, 1, -8, -11}};
-  
-
-  //windychien::knot_spec knot{.name = "plain_weave", .strands = 10, .frames = 25};
+  windychien::knot_config knot{
+      //.spec = {.name = "K11a359"},
+      //.spec = {.name = "T15_14"},
+      //.spec = {.name = "10_137"},
+      //.spec = {.name = "K15a41275"},
+      //.spec = {.name = "K11n19"},
+      //.spec = {.name = "K11n42"},
+      //.spec = {.name = "K11n101"},
+      .spec = {.name = "K11n170"},
+      //.spec = {.name = "4_1"},
+      //.spec = {.name = "10_1"}, // 8-twist knot (n=8 half-twists)
+      //.spec = {.name = "bowline_6_3"}, // closed bowline, OVER bottom rim (= 6_3)
+      //.spec = {.name = "bowline"}, // closed bowline, through loop UNDER bottom rim (= 8_20)
+      //.spec = {.name = "triangles", .strands = 5, .frames = 16},
+      //.spec = {.name = "triangles", .strands = 5, .frames = 6},
+      
+      //.spec = {.name = "random", .strands = 12, .frames = 120},
+      //.spec = {.name = "torus", .strands = 5, .frames = 7},
+      //.spec = {.name = "rational", .strands = 17, .frames = 2}, // 17/2 (= 10_1)
+      //.spec = {.name = "pretzel", .twists = {3, -3, 2}}, // (= 8_20)
+      //.spec = {.name = "pretzel", .twists = {4, -6, 7}},
+      //.spec = {.name = "pretzel", .twists = {-2, 7, -5, 11}},
+      //.spec = {.name = "pretzel", .twists = {-3, -2, 3, 17, 1, -8, -11, -5, -13}},
+      //.spec = {.name = "plain_weave", .strands = 10, .frames = 25},
+      .layout =
+          {
+              //.type = windychien::layout_type::arc_sphere,
+              //.type = windychien::layout_type::arc_cylinder,
+              //.type = windychien::layout_type::arc_grid,
+              //.type = windychien::layout_type::arc_book,
+              //.type = windychien::layout_type::baseball_seam,
+              .type = windychien::layout_type::sphere_circle,
+              //.type = windychien::layout_type::saddle,
+              //.type = windychien::layout_type::torus_sleeve,
+              //.type = windychien::layout_type::stadium,
+              //.type = windychien::layout_type::planar_annulus,
+              .n_lat = 256,
+          },
+      .wrap =
+          {
+              .frames = 120,
+              .hold_start_frames = 15,
+              .hold_end_frames = 10,
+              .style = windychien::wrap_style::strip_then_mobius,
+              .ease = windychien::wrap_ease::min_jerk,
+              .half_twists = 1,
+              .show_lightfield_during_wrap = false,
+              .lightfield_fade_frames = 24,
+          },
+  };
   vec3 rod_color = vec3(0.95, 0.55, 0.15);
+  std::vector<vec3> rod_colors = {
+      vec3(0.95, 0.55, 0.15), // warm orange
+      vec3(0.22, 0.72, 0.92), // cyan-blue
+      vec3(0.90, 0.30, 0.52), // magenta-rose
+      vec3(0.45, 0.85, 0.38), // lime-green
+      vec3(0.88, 0.78, 0.22), // gold
+      vec3(0.66, 0.44, 0.95), // violet
+  };
   vec3 planar_color = vec3(0.35, 0.75, 1.0);
   real rod_radius = 0.015;
   braid_remesh_config remesh{
@@ -150,21 +331,12 @@ struct braid_planar_demo_config {
       .alpha = 0.34,
       .color = vec3(0.65, 0.72, 0.80),
   };
-  braid_wrap_config wrap{
-      .frames = 120,
-      .hold_start_frames = 15,
-      .hold_end_frames = 10,
-      .style = braid_wrap_style::strip_then_mobius,
-      .ease = braid_wrap_ease::min_jerk,
-      .show_lightfield_during_wrap = false,
-      .lightfield_fade_frames = 24,
-  };
 
   /// Hepworth stretch. 0 while the Sobolev saddle holds edge length.
   real edge_stretch_w = 0.0;
   /// >0: quaternion block + stretch_shear + four-frame straight. 0: edge_stretch only.
-  real straight_w = 1.0;
-  real smooth_w = 1.0e-4;
+  real straight_w = 0.0;
+  real smooth_w = 0.0;
   real min_kink_w = 0.0e-3;
   /// Hepworth collision penalty. 0 while exact swept edge-edge CCD + Sobolev contact nullspace handles contact.
   real collision_w = 0.0;
@@ -269,23 +441,26 @@ struct braid_planar_demo_config {
           },
       .conformal =
           {
-              .mode = albers::conformal_energy_mode::quat_mobius, // lie_gram_full, lie_gram_k, lie_gram_0, quat_mobius, quat_darboux, custom
+              .mode = albers::conformal_energy_mode::custom, // lie_gram_full, lie_gram_k, lie_gram_0, quat_mobius, quat_darboux, custom
               .w = 1.0,
-              .p = 2.5,
+              .p = 3.0,
               .eps = 1e-4,
-              .skip_adjacent = 2,
+              .skip_adjacent = 0,
               .bh_eps = 0.25,
               .cone_eps = 0.25,
+              .leaf_quad_pts = 2,
               .w_mobius = 1.0,
-              .w_tp = 0.0,
-              .w_sphere = 1.0,
-              .w_plucker = 1.0,
+              .w_tp = 1.0,
+              .w_sphere = 0.5,
+              .w_plucker = 0.5,
+              .w_scale_inv = 0.5,
+              .w_elastic = 1.0,
               .use_osculating_kappa = true,
               .use_sobolev_mg = true,
               .use_derived_sobolev = true,
               .mg_normal_stiffness = 1.25,
-              .mg_curv_stiffness = 0.25,
-              .mg_kernel_w = 0.5,
+              .mg_curv_stiffness = 0.1,
+              .mg_kernel_w = 1.0,
           },
       .line_search = {.trust_frac_lavg = 1.0,
                       .shrink = 0.5,
@@ -301,7 +476,7 @@ struct braid_planar_demo_config {
       .hard_constraints = {
                            //{.type = sobolev_constraint_type::edge_length},
                            //{.type = sobolev_constraint_type::edge_length_sparse},
-                           {.type = sobolev_constraint_type::total_length}, // 1 global sum(l_e)=L_0 row (free intra/inter-loop length flow)
+                           //{.type = sobolev_constraint_type::total_length}, // 1 global sum(l_e)=L_0 row (free intra/inter-loop length flow)
                            //{.type = sobolev_constraint_type::loop_length},  // 1 sum(l_e)=L_{0,k} row per loop (free intra-loop slack flow)
                            //{.type = sobolev_constraint_type::edge_length_sparse},
                            //{.type = sobolev_constraint_type::barycenter_xy},
@@ -314,12 +489,14 @@ struct braid_planar_demo_config {
       // .hard_constraints = {{.type = sobolev_constraint_type::edge_length},
       //                      {.type = sobolev_constraint_type::barycenter_xy},
       //                      {.type = sobolev_constraint_type::floor}},
-      .proj_constraints = { {.type = sobolev_constraint_type::dupin_c2, .w = 8.0},
-                            {.type = sobolev_constraint_type::dupin_c1, .w = 4.0},
-                            //{.type = sobolev_constraint_type::c2, .w = 2.0},
+      .proj_constraints = { //{.type = sobolev_constraint_type::dupin_c2, .w = 0.1},
+                            //{.type = sobolev_constraint_type::dupin_c1, .w = 0.1},
+                            //{.type = sobolev_constraint_type::c2, .w = 0.1},
+                            //{.type = sobolev_constraint_type::c1, .w = 0.1},
                             //{.type = sobolev_constraint_type::c4, .w = 2.0},
                             /*{.type = sobolev_constraint_type::c1, .w = 0.1},
-                            {.type = sobolev_constraint_type::elastic, .w = 0.01}*/},
+                            {.type = sobolev_constraint_type::elastic, .w = 0.01}*/
+                             },
       .constraint_cg = 12,
       // Isotropic gravity + compliant floor contact (disabled by default):
       // .load = {.gravity = 2.0, .floor_enable = true, .floor_auto = true,
@@ -464,9 +641,9 @@ public:
       const braid_planar_demo_config &cfg = k_braid_planar_demo_default)
       : _cfg(cfg) {
     open_demo_log("dump/braid_demo.log");
-    const windychien::braid b = windychien::make_knot(_cfg.knot);
+    const windychien::braid b = windychien::make_knot(_cfg.knot.spec);
 
-    braid_planar_params planar{};
+    windychien::planar_params planar{};
     planar.close = true;
     planar.center = false;
     planar.eps_z = _cfg.rod_radius + real(0.1) * _cfg.rod_radius;
@@ -475,21 +652,28 @@ public:
     if (planar.dy <= 0.0)
       planar.dy = planar.dx;
 
-    braid_planar_params planar_viz = planar;
+    windychien::planar_params planar_viz = planar;
     planar_viz.close = false;
-    __R_planar = braid_to_planar_rod(b, planar_viz);
+    __R_planar = windychien::to_planar_rod(b, planar_viz);
 
-    const braid_sphere_params sphere{.n_lat = 256};
-    __R = braid_to_sphere_rod(b, planar, sphere);
+    __R = windychien::to_layout_rod(b, planar, _cfg.knot.layout,
+                                    _cfg.knot.wrap.half_twists);
     __R->_r = _cfg.rod_radius;
     __R_planar->_r = _cfg.rod_radius;
 
-    if (_cfg.wrap.frames > 0) {
-      _wrap = make_braid_wrap_state(b, planar, sphere, _cfg.wrap.style,
-                                    _cfg.rod_radius);
+    if (_cfg.knot.wrap.frames > 0) {
+      _wrap = windychien::make_wrap_state(b, planar, _cfg.knot.layout,
+                                          _cfg.knot.wrap.style, _cfg.rod_radius,
+                                          _cfg.knot.wrap.half_twists);
       _wrap_frame = 0;
       _post_wrap_frame = 0;
       _wrap_done = false;
+      if (_wrap.valid()) {
+        const bool mobius_close = windychien::layout_uses_mobius_seam(
+            _cfg.knot.layout.type, _cfg.knot.wrap.half_twists);
+        _wrap_colors = braid_color_detail::assign_wrap_colors(
+            *_wrap.rod, b, _cfg.rod_colors, _cfg.rod_color, mobius_close);
+      }
     }
 
     if (_cfg.show_planar_graph) {
@@ -502,7 +686,7 @@ public:
         y_max = std::max(y_max, q[1]);
       }
       const vec3 cen(0.5 * (x_min + x_max), 0.5 * (y_min + y_max), 0.0);
-      const vec3 shift(0.0, 0.0, -sphere.radius - 0.75);
+      const vec3 shift(0.0, 0.0, -_cfg.knot.layout.radius - 0.75);
       for (vec3 &q : __R_planar->x()) {
         q[0] -= cen[0];
         q[1] -= cen[1];
@@ -526,18 +710,23 @@ public:
       _cfg.lightfield.darboux_local_fit.ref_seg_len = __Rd->_Cc;
 
     __R->ensure_default_datums();
+    _loop_color = asawa::rod::vec3_const_datum::create(
+        asawa::CORNER,
+        braid_color_detail::assign_loop_colors(*__R, _cfg.rod_colors,
+                                               _cfg.rod_color));
     _hist_x1 = asawa::rod::vec3_catmull_datum::create(asawa::VERTEX, __R->x());
     _hist_x2 = asawa::rod::vec3_catmull_datum::create(asawa::VERTEX, __R->x());
     _hist_x3 = asawa::rod::vec3_catmull_datum::create(asawa::VERTEX, __R->x());
     _hist_u1 = asawa::rod::quat_slerp_datum::create(asawa::VERTEX, __R->u());
     _hist_u2 = asawa::rod::quat_slerp_datum::create(asawa::VERTEX, __R->u());
+    __R->insert_datum(_loop_color);
     __R->insert_datum(_hist_x1);
     __R->insert_datum(_hist_x2);
     __R->insert_datum(_hist_x3);
     __R->insert_datum(_hist_u1);
     __R->insert_datum(_hist_u2);
 
-    if (_cfg.wrap.frames <= 0 && __Rd) {
+    if (_cfg.knot.wrap.frames <= 0 && __Rd) {
       __Rd->step();
       __R->_update_frames();
       _hist_x1->__data = __R->x();
@@ -767,34 +956,39 @@ public:
   }
 
   bool in_wrap() const {
-    return _cfg.wrap.frames > 0 && !_wrap_done && _wrap.valid();
+    return _cfg.knot.wrap.frames > 0 && !_wrap_done && _wrap.valid();
   }
 
   mesh_snapshot make_display_rod_mesh() const {
-    if (in_wrap())
-      return make_rod_mesh_snapshot(*_wrap.rod, _cfg.rod_color);
-    if (_cfg.poly_substeps <= 1 || _poly_keyframes == 0)
-      return make_rod_mesh_snapshot(*__R, _cfg.rod_color);
+    if (in_wrap()) {
+      return make_rod_mesh_snapshot(*_wrap.rod, _wrap_colors, _cfg.rod_color);
+    }
+    static const std::vector<vec3> k_empty_colors;
+    const std::vector<vec3> &loop_cols =
+        _loop_color ? _loop_color->__data : k_empty_colors;
+    if (_cfg.poly_substeps <= 1 || _poly_keyframes == 0) {
+      return make_rod_mesh_snapshot(*__R, loop_cols, _cfg.rod_color);
+    }
     std::vector<vec3> xd;
     std::vector<quat> ud;
     compute_display_pose(xd, ud);
-    return make_rod_mesh_snapshot(*__R, xd, ud, _cfg.rod_color);
+    return make_rod_mesh_snapshot(*__R, xd, ud, loop_cols, _cfg.rod_color);
   }
 
   void toggle_lightfield() { _cfg.lightfield.enable = !_cfg.lightfield.enable; }
 
   real lightfield_fade() const {
-    if (_cfg.wrap.frames <= 0 || _cfg.wrap.show_lightfield_during_wrap)
+    if (_cfg.knot.wrap.frames <= 0 || _cfg.knot.wrap.show_lightfield_during_wrap)
       return real(1);
     if (in_wrap())
       return real(0);
-    if (_cfg.wrap.lightfield_fade_frames <= 0)
+    if (_cfg.knot.wrap.lightfield_fade_frames <= 0)
       return real(1);
     const real s = std::clamp(
         static_cast<real>(_post_wrap_frame) /
-            static_cast<real>(_cfg.wrap.lightfield_fade_frames),
+            static_cast<real>(_cfg.knot.wrap.lightfield_fade_frames),
         real(0), real(1));
-    return eval_braid_wrap_ease(s, braid_wrap_ease::smoothstep);
+    return windychien::eval_wrap_ease(s, windychien::wrap_ease::smoothstep);
   }
 
   bool has_floor_constraint() const {
@@ -837,7 +1031,8 @@ public:
       const real t =
           std::clamp((r - real(0.55) * R) / std::max(real(0.45) * R, real(1e-6)),
                      real(0), real(1));
-      const real vignette = real(1) - eval_braid_wrap_ease(t, braid_wrap_ease::smoothstep);
+      const real vignette =
+          real(1) - windychien::eval_wrap_ease(t, windychien::wrap_ease::smoothstep);
       return _cfg.floor_grid.alpha * fade * vignette;
     };
 
@@ -915,16 +1110,16 @@ public:
   void step(int frame) {
     _last_frame = frame;
     if (in_wrap()) {
-      const int total = std::max(_cfg.wrap.frames, 1);
-      const int h0 = std::clamp(_cfg.wrap.hold_start_frames, 0, total - 1);
-      const int h1 = std::clamp(_cfg.wrap.hold_end_frames, 0, total - 1 - h0);
+      const int total = std::max(_cfg.knot.wrap.frames, 1);
+      const int h0 = std::clamp(_cfg.knot.wrap.hold_start_frames, 0, total - 1);
+      const int h1 = std::clamp(_cfg.knot.wrap.hold_end_frames, 0, total - 1 - h0);
       const int move_frames = std::max(total - h0 - h1, 1);
       ++_wrap_frame;
       const real s = std::clamp(
           static_cast<real>(_wrap_frame - h0) / static_cast<real>(move_frames),
           real(0), real(1));
-      const real tau = eval_braid_wrap_ease(s, _cfg.wrap.ease);
-      _wrap.evaluate(tau, _cfg.wrap.style);
+      const real tau = windychien::eval_wrap_ease(s, _cfg.knot.wrap.ease);
+      _wrap.evaluate(tau, _cfg.knot.wrap.style);
       if (_wrap_frame >= total) {
         _wrap_done = true;
         if (__Rd) {
@@ -943,7 +1138,8 @@ public:
       }
       return;
     }
-    if (_cfg.wrap.frames > 0 && _post_wrap_frame < _cfg.wrap.lightfield_fade_frames)
+    if (_cfg.knot.wrap.frames > 0 &&
+        _post_wrap_frame < _cfg.knot.wrap.lightfield_fade_frames)
       ++_post_wrap_frame;
     const int K = std::max(_cfg.poly_substeps, 1);
     if (K <= 1) {
@@ -1295,7 +1491,7 @@ public:
 
 private:
   braid_planar_demo_config _cfg;
-  braid_wrap_state _wrap;
+  windychien::wrap_state _wrap;
   int _wrap_frame = 0;
   int _post_wrap_frame = 0;
   bool _wrap_done = true;
@@ -1419,7 +1615,9 @@ private:
   bool _have_E_prev_post = false;
   int _last_frame = 0;
 
-  // Polynomial sub-stepping history datums (split/collapsed natively by __Rd)
+  // Polynomial sub-stepping history & persistent per-loop colors (preserved across __Rd remeshing)
+  asawa::rod::vec3_const_datum::ptr _loop_color;
+  std::vector<vec3> _wrap_colors;
   asawa::rod::vec3_catmull_datum::ptr _hist_x1;
   asawa::rod::vec3_catmull_datum::ptr _hist_x2;
   asawa::rod::vec3_catmull_datum::ptr _hist_x3;

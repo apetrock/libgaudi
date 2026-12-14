@@ -110,6 +110,75 @@ GAUDI_TEST(rod_datum_collapse_and_pack) {
   }
 }
 
+GAUDI_TEST(rod_datum_const_survives_splits_collapses_pack) {
+  auto make_ring = [](real r, real z, int n) {
+    std::vector<vec3> pts;
+    pts.reserve(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+      const real theta = real(2) * real(M_PI) * real(i) / real(n);
+      pts.emplace_back(r * std::cos(theta), r * std::sin(theta), z);
+    }
+    return pts;
+  };
+
+  auto R = asawa::rod::rod::create();
+  R->append_loop(make_ring(real(1.0), real(0.0), 10));
+  R->append_loop(make_ring(real(1.0), real(1.0), 10));
+
+  const vec3 col_a(0.95, 0.55, 0.15);
+  const vec3 col_b(0.22, 0.72, 0.92);
+  std::vector<vec3> init_cols(R->corner_count(), vec3::Zero());
+  for (size_t i = 0; i < 10; ++i)
+    init_cols[i] = col_a;
+  for (size_t i = 10; i < 20; ++i)
+    init_cols[i] = col_b;
+
+  auto d = asawa::rod::vec3_const_datum::create(asawa::CORNER, init_cols);
+  R->insert_datum(d);
+
+  // Degenerate chord catmull_rom must also stay finite.
+  const vec3 cr_deg = va::catmull_rom(col_a, col_a, col_a, col_a, real(0.5));
+  GAUDI_EXPECT(cr_deg.allFinite());
+  GAUDI_EXPECT((cr_deg - col_a).norm() < real(1e-12));
+
+  const real l0 = R->lavg();
+  auto Rd = asawa::rod::dynamic::create(R, real(0.2) * l0, real(0.75) * l0,
+                                        real(0.1) * l0);
+  const size_t n_start = R->corner_count();
+  Rd->step();
+  const size_t n_after_split = R->corner_count();
+  GAUDI_EXPECT(n_after_split > n_start);
+  GAUDI_EXPECT(d->data().size() == n_after_split);
+
+  Rd->set_collapse_threshold(real(1.25) * l0);
+  Rd->set_stretch_threshold(real(10.0) * l0);
+  Rd->step();
+  const size_t n_after_collapse = R->corner_count();
+  GAUDI_EXPECT(n_after_collapse < n_after_split);
+  GAUDI_EXPECT(d->data().size() == n_after_collapse);
+
+  std::vector<uint8_t> visited(n_after_collapse, 0);
+  size_t loop_count = 0;
+  for (size_t i = 0; i < n_after_collapse; ++i) {
+    if (visited[i])
+      continue;
+    const vec3 expected =
+        (R->x()[i].z() < real(0.5)) ? col_a : col_b;
+    int cur = static_cast<int>(i);
+    for (size_t s = 0; s < n_after_collapse; ++s) {
+      if (cur < 0 || visited[static_cast<size_t>(cur)])
+        break;
+      const size_t idx = static_cast<size_t>(cur);
+      visited[idx] = 1;
+      GAUDI_EXPECT(d->data()[idx].allFinite());
+      GAUDI_EXPECT((d->data()[idx] - expected).norm() < real(1e-12));
+      cur = static_cast<int>(R->next(asawa::rod::corner_id(cur)));
+    }
+    ++loop_count;
+  }
+  GAUDI_EXPECT(loop_count == 2u);
+}
+
 } // namespace test
 } // namespace gaudi
 

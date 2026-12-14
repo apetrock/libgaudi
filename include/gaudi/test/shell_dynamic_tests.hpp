@@ -22,7 +22,7 @@ inline index_t brute_force_nearest_tri(
   index_t best = -1;
   real best_d = std::numeric_limits<real>::max();
   for (int fi = 0; fi < nf; ++fi) {
-    real d = arp::pnt_tri_min(0, t_inds, x_t, fi, face_verts_m, x_m);
+    real d = asawa::shell::pnt_tri_min(0, t_inds, x_t, fi, face_verts_m, x_m);
     if (d < tol && d < best_d) {
       best_d = d;
       best = face_map_m[fi];

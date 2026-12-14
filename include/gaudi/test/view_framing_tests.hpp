@@ -11,6 +11,7 @@
 #include "gaudi/test/test.hpp"
 #include "gaudi/vermeer/scene_obb.hpp"
 #include "gaudi/vermeer/view_framing_math.hpp"
+#include "gaudi/windychien/knot_config.hpp"
 
 namespace gaudi {
 namespace test {
@@ -300,6 +301,174 @@ GAUDI_TEST(braid_wrap_tween_endpoints_and_mobius_sphere) {
             dc::braid_wrap_style::mobius_stereographic);
         GAUDI_EXPECT(std::abs((p - cen).norm() - R_sph) < 1e-11);
       }
+    }
+  }
+}
+
+GAUDI_TEST(mobius_closure_and_band_layout) {
+  namespace wc = gaudi::windychien;
+  constexpr real pi = static_cast<real>(M_PI);
+
+  // 1. Algebraic closure twists: Delta_n * Delta_n^{-1} = id, delta_n * delta_n^{-1} = id.
+  for (int n : {2, 3, 4, 5}) {
+    wc::braid id_b{"id", n, {}};
+    const wc::braid half_pos = wc::apply_closure_twist(id_b, 1, 0);
+    const auto rows_pos = wc::braid_end_rows(half_pos);
+    for (int s = 0; s < n; ++s) {
+      GAUDI_EXPECT(rows_pos[static_cast<size_t>(s)] == n - 1 - s);
+    }
+
+    const wc::braid cancel_half = wc::apply_closure_twist(half_pos, -1, 0);
+    const auto rows_id = wc::braid_end_rows(cancel_half);
+    for (int s = 0; s < n; ++s) {
+      GAUDI_EXPECT(rows_id[static_cast<size_t>(s)] == s);
+    }
+
+    const wc::braid shift_pos = wc::apply_closure_twist(id_b, 0, 1);
+    const auto rows_sh = wc::braid_end_rows(shift_pos);
+    for (int s = 0; s < n; ++s) {
+      GAUDI_EXPECT(rows_sh[static_cast<size_t>(s)] == (s + 1) % n);
+    }
+    const wc::braid cancel_sh = wc::apply_closure_twist(shift_pos, 0, -1);
+    const auto rows_sh_id = wc::braid_end_rows(cancel_sh);
+    for (int s = 0; s < n; ++s) {
+      GAUDI_EXPECT(rows_sh_id[static_cast<size_t>(s)] == s);
+    }
+  }
+
+  // 2. Classic Mobius / torus knot identities via Alexander polynomial:
+  //    2-strand + 1 half-twist => unknot ({1})
+  //    2-strand + 3 half-twists => trefoil 3_1 ({1, -1, 1})
+  //    3-strand + 1 half-twist => Hopf link (2 components)
+  {
+    const wc::braid b2_1 = wc::apply_closure_twist(wc::braid{"id2", 2, {}}, 1, 0);
+    const auto ap_unknot = wc::braid_alexander_polynomial(b2_1);
+    GAUDI_EXPECT(ap_unknot.size() == 1 && ap_unknot[0] == 1);
+
+    const wc::braid b2_3 = wc::apply_closure_twist(wc::braid{"id2", 2, {}}, 3, 0);
+    const auto ap_trefoil = wc::braid_alexander_polynomial(b2_3);
+    GAUDI_EXPECT(ap_trefoil.size() == 3 && ap_trefoil[0] == 1 &&
+                 ap_trefoil[1] == -1 && ap_trefoil[2] == 1);
+
+    const wc::braid b3_1 = wc::apply_closure_twist(wc::braid{"id3", 3, {}}, 1, 0);
+    GAUDI_EXPECT(wc::braid_component_count(b3_1) == 2);
+  }
+
+  // 3. Geometric twist seam continuity & wrap landing across ALL braid-chart layouts
+  //    for k in {-1, 0, 1, 2, 3}:
+  //    eval_layout_point(+pi, v, z_off, lp, k) ==
+  //        eval_layout_point(-pi, (-1)^k v, (-1)^k z_off, lp, k),
+  //    and eval_wrap_point(..., tau=1, style, k) matches eval_layout_point to < 1e-11.
+  for (wc::layout_type lt :
+       {wc::layout_type::planar_annulus, wc::layout_type::sphere_circle,
+        wc::layout_type::baseball_seam, wc::layout_type::saddle,
+        wc::layout_type::torus_sleeve, wc::layout_type::stadium}) {
+    for (int k : {-1, 0, 1, 2, 3}) {
+      wc::layout_params lp;
+      lp.type = lt;
+      lp.radius = 1.0;
+      const real sgn = ((k & 1) != 0) ? real(-1) : real(1);
+
+      for (real v : {real(-1.0), real(0.0), real(1.0)}) {
+        for (real z_off : {real(-0.02), real(0.0), real(0.02)}) {
+          const vec3 p_right = wc::eval_layout_point(pi, v, z_off, lp, k);
+          const vec3 p_left =
+              wc::eval_layout_point(-pi, sgn * v, sgn * z_off, lp, k);
+          GAUDI_EXPECT((p_right - p_left).norm() < 1e-11);
+
+          for (real u : {-pi, real(-1.1), real(0.0), real(1.3), pi}) {
+            const vec3 p_end = wc::eval_layout_point(u, v, z_off, lp, k);
+            const vec3 p_wrap1 = wc::eval_wrap_point(
+                u, v, z_off, lp, real(1.0), wc::wrap_style::strip_then_mobius, k);
+            GAUDI_EXPECT((p_end - p_wrap1).norm() < 1e-11);
+            const vec3 p_wrap0 = wc::eval_wrap_point(
+                u, v, z_off, lp, real(0.0), wc::wrap_style::strip_then_mobius, k);
+            GAUDI_EXPECT(p_wrap0.array().isFinite().all());
+          }
+        }
+      }
+    }
+  }
+
+  // 3b. Verify twist-before-curl choreography on planar_annulus (half_twists = 1):
+  //     at tau = 0.0: flat in XY (z == 0 for z_off == 0);
+  //     at tau = 0.25: straight centerline (x == 0 on v == 0), twisted out of XY (|z| > 0.15 at u = pi, v = 1);
+  //     at tau = 1.0: closed 3D Mobius strip (|z| > 0.30 at u = pi, v = 1).
+  {
+    wc::layout_params lp;
+    lp.type = wc::layout_type::planar_annulus;
+    lp.radius = 1.0;
+    const vec3 p0 = wc::eval_wrap_point(pi, real(1.0), real(0.0), lp, real(0.0),
+                                        wc::wrap_style::strip_then_mobius, 1);
+    const vec3 p_mid = wc::eval_wrap_point(
+        pi, real(1.0), real(0.0), lp, real(0.25),
+        wc::wrap_style::strip_then_mobius, 1);
+    const vec3 p_mid_c = wc::eval_wrap_point(
+        pi, real(0.0), real(0.0), lp, real(0.25),
+        wc::wrap_style::strip_then_mobius, 1);
+    const vec3 p1 = wc::eval_wrap_point(pi, real(1.0), real(0.0), lp, real(1.0),
+                                        wc::wrap_style::strip_then_mobius, 1);
+    GAUDI_EXPECT(std::abs(p0.z()) < 1e-12);
+    GAUDI_EXPECT(std::abs(p_mid_c.x()) < 1e-12); // still straight centerline in Stage 1
+    GAUDI_EXPECT(std::abs(p_mid.z()) > 0.15);    // visibly twisting in Stage 1
+    GAUDI_EXPECT(std::abs(p1.z()) > 0.30);       // full 3D Mobius strip at tau = 1
+  }
+
+  // 4. End-to-end planar_annulus + wrap.half_twists = 1 on triangles(5, 16) and plain_weave(4, 8):
+  //    Verify smooth edge lengths across the 0 <-> N-1 seam (no giant jump),
+  //    3D Mobius extent in Z, knot_config forwarding, and exact component count match
+  //    against algebraic Delta_n!
+  for (const wc::knot_spec &spec :
+       {wc::knot_spec{.name = "plain_weave", .strands = 4, .frames = 8},
+        wc::knot_spec{.name = "triangles", .strands = 5, .frames = 16}}) {
+    const wc::braid br = wc::make_knot(spec);
+    const wc::braid br_alg = wc::apply_closure_twist(br, 1, 0);
+    const int expected_comps = wc::braid_component_count(br_alg);
+
+    wc::knot_config kcfg;
+    kcfg.spec = spec;
+    kcfg.layout.type = wc::layout_type::planar_annulus;
+    kcfg.layout.n_lat = 128;
+    kcfg.wrap.frames = 120;
+    kcfg.wrap.style = wc::wrap_style::strip_then_mobius;
+    kcfg.wrap.half_twists = 1;
+
+    wc::planar_params pp;
+    pp.eps_z = 0.02;
+    auto R = wc::to_layout_rod(kcfg, pp);
+    GAUDI_EXPECT(R != nullptr && R->corner_count() > 64);
+
+    // Count closed loops, check max edge length & 3D Z span of the Mobius strip.
+    std::vector<char> vis(R->corner_count(), 0);
+    int loop_count = 0;
+    real max_edge = 0.0;
+    real max_abs_z = 0.0;
+    for (size_t i = 0; i < R->corner_count(); ++i) {
+      max_abs_z = std::max(max_abs_z, std::abs(R->x()[i].z()));
+      const auto ci = asawa::rod::corner_id(static_cast<int>(i));
+      const auto cj = R->next(ci);
+      if (cj < asawa::rod::corner_id(0))
+        continue;
+      max_edge = std::max(max_edge, (R->x()[static_cast<size_t>(cj)] - R->x()[i]).norm());
+      if (vis[i])
+        continue;
+      ++loop_count;
+      auto cur = ci;
+      while (cur >= asawa::rod::corner_id(0) && !vis[static_cast<size_t>(cur)]) {
+        vis[static_cast<size_t>(cur)] = 1;
+        cur = R->next(cur);
+      }
+    }
+    GAUDI_EXPECT(loop_count == expected_comps);
+    GAUDI_EXPECT(max_edge < 0.25);
+    GAUDI_EXPECT(max_abs_z > 0.30);
+
+    auto ws = wc::make_wrap_state(kcfg, pp, 0.015);
+    GAUDI_EXPECT(ws.valid());
+    GAUDI_EXPECT(ws.half_twists == 1);
+    ws.evaluate(real(1.0), wc::wrap_style::strip_then_mobius);
+    for (const vec3 &p : ws.rod->x()) {
+      GAUDI_EXPECT(p.array().isFinite().all());
     }
   }
 }

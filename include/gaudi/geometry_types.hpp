@@ -554,12 +554,12 @@ namespace gaudi
     const real inf_t = std::numeric_limits<real>::max();
     const vec3 inf_3(inf_t, inf_t, inf_t);
 
-    extents_t init()
+    inline extents_t init()
     {
       return {inf_3, -inf_3};
     }
 
-    bool overlap(const extents_t &A, const extents_t &B)
+    inline bool overlap(const extents_t &A, const extents_t &B)
     {
       if (va::greater_than(A[0], B[1]))
         return false;
@@ -569,7 +569,7 @@ namespace gaudi
       return true;
     }
 
-    extents_t inflate(extents_t e, real eps)
+    inline extents_t inflate(extents_t e, real eps)
     {
       vec3 deps(eps, eps, eps);
       e[0] -= deps;
@@ -577,7 +577,7 @@ namespace gaudi
       return e;
     }
 
-    extents_t expand(const extents_t &e, const vec3 &x)
+    inline extents_t expand(const extents_t &e, const vec3 &x)
     {
       extents_t eout;
       eout[0] = va::min(e[0], x);
@@ -585,7 +585,7 @@ namespace gaudi
       return eout;
     }
 
-    extents_t expand(const extents_t &eA, const extents_t &eB)
+    inline extents_t expand(const extents_t &eA, const extents_t &eB)
     {
       extents_t eout;
       eout = expand(eA, eB[0]);
@@ -596,7 +596,7 @@ namespace gaudi
 
 
     // Proper point-to-bounding-box distance calculation
-    vec3 closest_point(const extents_t &e, const vec3 &x)
+    inline vec3 closest_point(const extents_t &e, const vec3 &x)
     {
       vec3 out = x;
       for (int k = 0; k < 3; ++k)
@@ -606,7 +606,7 @@ namespace gaudi
       return out;
     }
 
-    vec3 farthest_point(const extents_t &e, const vec3 &x)
+    inline vec3 farthest_point(const extents_t &e, const vec3 &x)
     {
       vec3 out = x;
       for (int k = 0; k < 3; ++k)
@@ -618,30 +618,29 @@ namespace gaudi
       return out;
     }
     
-    real dist_from_farthest(const extents_t &e, const vec3 &x)
+    inline real dist_from_farthest(const extents_t &e, const vec3 &x)
     {
-      real d = 0;
       vec3 p = farthest_point(e, x);
       return (x - p).norm();
     }
 
-    real dist(const extents_t &e, const vec3 &x)
+    inline real dist(const extents_t &e, const vec3 &x)
     {
       vec3 nearest = closest_point(e, x);
       return (x - nearest).norm();
     }
 
-    real dist_from_center(const extents_t &e, const vec3 &x)
+    inline real dist_from_center(const extents_t &e, const vec3 &x)
     {
       vec3 c = 0.5 * (e[0] + e[1]);
       return (x - c).norm();
     }
 
-    vec3 center(const extents_t &e) {
+    inline vec3 center(const extents_t &e) {
       return 0.5 * (e[0] + e[1]);
     }
 
-    real mag(const extents_t &e) {
+    inline real mag(const extents_t &e) {
       return 0.5 * (e[1] - e[0]).norm();
     }
 
@@ -663,7 +662,7 @@ namespace gaudi
         }
         return extents_t{min, max};
     }
-    real min_distance_to_aabb(const vec3 &p, const extents_t &aabb) {
+    inline real min_distance_to_aabb(const vec3 &p, const extents_t &aabb) {
       vec3 clamped = va::max(aabb[0], va::min(p, aabb[1]));
       return (p - clamped).norm();
     }

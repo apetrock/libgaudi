@@ -6,10 +6,10 @@
 #include <limits>
 #include <vector>
 
-#include "gaudi/arp/hash_tree.hpp"
 #include "gaudi/asawa/rod/rod.hpp"
 #include "gaudi/asawa/shell/datum_x.hpp"
 #include "gaudi/asawa/shell/shell.hpp"
+#include "gaudi/calder/tree_port.hpp"
 #include "gaudi/common.h"
 #include "gaudi/geometry_types.hpp"
 
@@ -294,47 +294,42 @@ inline ext::extents_t cfl_swept_box(const vec3 &x, const vec3 &u, real radius) {
   return e;
 }
 
-/// BVH whose leaf extents are swept boxes (Morton order on box centers).
+/// BVH whose leaf extents are swept boxes (built over box-center topology).
 struct cfl_swept_bvh {
-  std::vector<index_t> indices; ///< sorted leaf → original site
-  std::vector<arp::radix_tree_node> internal_nodes;
-  std::vector<arp::radix_tree_node> leaf_nodes;
-  arp::TreeResult<ext::extents_t> bvh;
+  calder::T1::ptr topology;
+  std::vector<ext::extents_t> leaf_boxes;
+  std::vector<ext::extents_t> internal_boxes;
 };
 
 inline cfl_swept_bvh
 cfl_build_swept_bvh(const std::vector<ext::extents_t> &boxes) {
   cfl_swept_bvh out;
   const size_t n = boxes.size();
-  if (n == 0)
+  if (n < 2)
     return out;
 
   std::vector<vec3> centers(n);
-  for (size_t i = 0; i < n; ++i)
+  std::vector<index_t> adj(n);
+  for (size_t i = 0; i < n; ++i) {
     centers[i] = real(0.5) * (boxes[i][0] + boxes[i][1]);
+    adj[i] = static_cast<index_t>(i);
+  }
 
-  auto [hashes, indices, internal_nodes, leaf_nodes] =
-      arp::make_hash_tree(centers);
-  (void)hashes;
-  if (indices.empty() || internal_nodes.empty())
-    return out;
+  out.topology = calder::T1::create(adj, centers, 12);
+  if (!out.topology || out.topology->internal_count() == 0)
+    return {};
 
-  std::vector<ext::extents_t> leaf_sorted(n);
+  const calder::bvh_view &view = out.topology->view();
+  out.leaf_boxes.resize(n);
   for (size_t i = 0; i < n; ++i)
-    leaf_sorted[i] = boxes[static_cast<size_t>(indices[i])];
+    out.leaf_boxes[i] = boxes[static_cast<size_t>(view.indices[i])];
 
-  auto internal = arp::build_pyramid(
-      leaf_sorted, internal_nodes, leaf_nodes,
+  out.internal_boxes = calder::build_pyramid(
+      view, out.leaf_boxes,
       [](const ext::extents_t &a, const ext::extents_t &b) {
         return ext::expand(b, a);
       },
       ext::init());
-
-  out.indices = std::move(indices);
-  out.internal_nodes = std::move(internal_nodes);
-  out.leaf_nodes = std::move(leaf_nodes);
-  out.bvh.leaf = std::move(leaf_sorted);
-  out.bvh.internal = std::move(internal);
   return out;
 }
 
@@ -342,24 +337,44 @@ cfl_build_swept_bvh(const std::vector<ext::extents_t> &boxes) {
 template <typename OnHit>
 inline void cfl_query_box_overlaps(const cfl_swept_bvh &tree,
                                    const ext::extents_t &Q, OnHit &&on_hit) {
-  if (tree.internal_nodes.empty() || tree.bvh.leaf.empty())
+  if (!tree.topology || tree.internal_boxes.empty() || tree.leaf_boxes.empty())
     return;
-  arp::traverse_bfs(
-      tree.internal_nodes, tree.leaf_nodes,
-      [](index_t, const arp::radix_tree_node &) {},
-      [&](index_t, index_t leaf_id, const arp::radix_tree_node &) {
-        if (leaf_id < 0 || static_cast<size_t>(leaf_id) >= tree.bvh.leaf.size())
-          return;
-        if (!ext::overlap(Q, tree.bvh.leaf[static_cast<size_t>(leaf_id)]))
-          return;
-        on_hit(tree.indices[static_cast<size_t>(leaf_id)]);
-      },
-      [&](index_t node_id, const arp::radix_tree_node &) -> bool {
-        if (node_id < 0 ||
-            static_cast<size_t>(node_id) >= tree.bvh.internal.size())
-          return false;
-        return ext::overlap(Q, tree.bvh.internal[static_cast<size_t>(node_id)]);
-      });
+  const calder::bvh_view &view = tree.topology->view();
+  if (view.internal_count == 0)
+    return;
+
+  calder::small_stack<index_t, 128> stack;
+  stack.push_back(0);
+  while (!stack.empty()) {
+    const index_t node_id = stack.back();
+    stack.pop_back();
+    if (node_id < 0 ||
+        static_cast<size_t>(node_id) >= tree.internal_boxes.size())
+      continue;
+    if (!ext::overlap(Q, tree.internal_boxes[static_cast<size_t>(node_id)]))
+      continue;
+    const calder::radix_node &node = view.internal_nodes[node_id];
+    if (node.split == calder::k_null_node)
+      continue;
+
+    auto visit_leaf = [&](index_t leaf_id) {
+      if (leaf_id < 0 || static_cast<size_t>(leaf_id) >= tree.leaf_boxes.size())
+        return;
+      if (!ext::overlap(Q, tree.leaf_boxes[static_cast<size_t>(leaf_id)]))
+        return;
+      on_hit(view.indices[leaf_id]);
+    };
+
+    if (calder::left_leaf(node))
+      visit_leaf(node.start);
+    else
+      stack.push_back(node.split);
+
+    if (calder::right_leaf(node))
+      visit_leaf(node.end);
+    else
+      stack.push_back(node.split + 1);
+  }
 }
 
 /// Point swept-AABB envelope: build BVH once, overlap-query each site.
@@ -383,7 +398,7 @@ cfl_point_envelope_scales(const std::vector<vec3> &x, const std::vector<vec3> &u
     boxes[i] = cfl_swept_box(x[i], u[i], rad);
 
   const cfl_swept_bvh tree = cfl_build_swept_bvh(boxes);
-  if (tree.internal_nodes.empty())
+  if (tree.internal_boxes.empty())
     return pass;
 
 #pragma omp parallel for

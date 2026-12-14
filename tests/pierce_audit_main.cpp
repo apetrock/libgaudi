@@ -4,6 +4,7 @@
 #include "gaudi/arp/ray_simplex.hpp"
 #include "gaudi/arp/ray_traversal.hpp"
 #include "gaudi/duchamp/pierce_cylinder_medial.hpp"
+#include "gaudi/asawa/spatial_index.hpp"
 #include "gaudi/hepworth/constraints/slab/slab_pierce_stencil.hpp"
 #include "gaudi/hepworth/constraints/slab/slab_prism_init.hpp"
 
@@ -78,11 +79,15 @@ void audit_pierce_outliers(gaudi::asawa::shell::shell &shell,
                            std::vector<gaudi::vec3> &x, const char *label,
                            bool demo_mesh) {
   (void)demo_mesh;
-  gaudi::arp::bvh_tree<3>::ptr tree =
+  gaudi::hepworth::block::triangle_ray_index::ptr tree =
       gaudi::hepworth::block::make_shell_face_bvh(shell, x);
   if (!tree) {
     return;
   }
+  const std::vector<gaudi::index_t> face_verts = shell.get_face_vert_ids(true);
+  gaudi::asawa::proximity_index::ptr face_prox =
+      gaudi::asawa::make_default_face_index();
+  face_prox->update(x, face_verts);
   const std::vector<gaudi::index_t> face_map = shell.get_face_map(true);
   const gaudi::hepworth::block::slab_pierce_config cfg;
   const gaudi::real avg = gaudi::asawa::shell::avg_length(shell, x);
@@ -105,7 +110,8 @@ void audit_pierce_outliers(gaudi::asawa::shell::shell &shell,
     }
     n_out.normalize();
     const gaudi::vec3 origin = x[static_cast<size_t>(iv)];
-    const gaudi::arp::Ray ray(origin + n_out * lift, -n_out, t_min, cfg.t_max);
+    const gaudi::hepworth::block::slab_ray ray(origin + n_out * lift, -n_out,
+                                               t_min, cfg.t_max);
 
     const auto pierce = gaudi::hepworth::block::ray_pierce_slab_shell(
         shell, foot, origin, n_out, x, *tree, face_map, cfg, t_min, avg);
@@ -117,27 +123,33 @@ void audit_pierce_outliers(gaudi::asawa::shell::shell &shell,
     row.foot = iv;
     row.hit_face = static_cast<gaudi::index_t>(pierce->fi);
     row.travel = (pierce->hit.point - origin).norm();
-    row.ray_gap = gaudi::arp::ray_distance_to_point(ray, pierce->hit.point);
+    row.ray_gap =
+        gaudi::hepworth::block::slab_ray_distance_to_point(ray, pierce->hit.point);
 
-    const std::array<gaudi::vec3, 1> query = {pierce->hit.point};
-    const auto nearest = tree->get_nearest(query, avg * gaudi::real(10.0));
-    if (!nearest.empty()) {
-      const gaudi::index_t leaf = nearest.back();
-      const auto tri = (*tree->permuted_data_view_)[leaf];
-      row.surface_gap =
-          gaudi::arp::test_point_tri(query, std::array<gaudi::vec3, 3>{
-                                                tri[0], tri[1], tri[2]});
+    const auto nbrs =
+        face_prox->find_point_neighbors(pierce->hit.point, avg * gaudi::real(10.0));
+    if (!nbrs.empty()) {
+      gaudi::real best_d = std::numeric_limits<gaudi::real>::infinity();
+      for (gaudi::index_t fid : nbrs) {
+        const auto cp = va::closest_point(
+            {x[static_cast<size_t>(face_verts[3 * fid + 0])],
+             x[static_cast<size_t>(face_verts[3 * fid + 1])],
+             x[static_cast<size_t>(face_verts[3 * fid + 2])]},
+            pierce->hit.point);
+        best_d = std::min(best_d, cp[0]);
+      }
+      row.surface_gap = best_d;
     }
 
     const auto claim_tri = shell.get_tri(pierce->fi);
-    row.claim_gap = gaudi::arp::test_point_tri(
-        query, std::array<gaudi::vec3, 3>{
-                   x[static_cast<size_t>(claim_tri[0])],
-                   x[static_cast<size_t>(claim_tri[1])],
-                   x[static_cast<size_t>(claim_tri[2])]});
+    row.claim_gap = va::closest_point(
+        {x[static_cast<size_t>(claim_tri[0])],
+         x[static_cast<size_t>(claim_tri[1])],
+         x[static_cast<size_t>(claim_tri[2])]},
+        pierce->hit.point)[0];
 
-    const std::vector<gaudi::arp::ray_hit<3>> all_hits =
-        gaudi::arp::ray_slop_pierce_tree(*tree, ray, slop);
+    const std::vector<gaudi::hepworth::block::slab_ray_hit> all_hits =
+        tree->ray_slop_pierce(ray, slop);
     gaudi::real min_t = std::numeric_limits<gaudi::real>::infinity();
     for (const auto &h : all_hits) {
       min_t = std::min(min_t, h.t_ray);
@@ -190,7 +202,7 @@ void audit_pierce_outliers(gaudi::asawa::shell::shell &shell,
 
 static void audit_mesh(const char *label, gaudi::asawa::shell::shell &shell,
                        std::vector<gaudi::vec3> &x, bool diagnose_failures) {
-  gaudi::arp::bvh_tree<3>::ptr tree =
+  gaudi::hepworth::block::triangle_ray_index::ptr tree =
       gaudi::hepworth::block::make_shell_face_bvh(shell, x);
   if (!tree)
     return;
@@ -299,7 +311,8 @@ int main(int argc, char **argv) {
   std::vector<vec3> x = asawa::const_get_vec_data(*M, 0);
   asawa::center(x);
 
-  arp::bvh_tree<3>::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
+  hepworth::block::triangle_ray_index::ptr tree =
+      hepworth::block::make_shell_face_bvh(*M, x);
   if (!tree)
     return 1;
   const std::vector<index_t> face_map = M->get_face_map(true);

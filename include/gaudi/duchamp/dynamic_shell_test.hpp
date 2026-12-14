@@ -5,7 +5,6 @@
 
 #include "GaudiGraphics/geometry_logger.h"
 
-#include "gaudi/arp/arp.h"
 
 #include "gaudi/kusama/laplacian.hpp"
 

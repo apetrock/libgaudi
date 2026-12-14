@@ -197,6 +197,73 @@ inline bool rod_triangle_pierces_any_edge(const rod &R, const vec3 &v0,
   return false;
 }
 
+/// Returns true if replacing [xp, xc, xn, xnn] with [xp, x_mid, xnn] does not
+/// pull any non-incident active edge into or closer within min_clear
+/// (shrinking separation below shrink_ratio * d_old).
+inline bool rod_collapse_preserves_clearance(
+    const rod &R, const vec3 &xp, const vec3 &xc, const vec3 &xn,
+    const vec3 &xnn, const vec3 &x_mid, const int *excluded_verts,
+    int n_excluded, real min_clear, real shrink_ratio = real(0.85)) {
+  if (!(min_clear > real(0)))
+    return true;
+  const auto &x = R.x();
+  const int n = static_cast<int>(x.size());
+  if (n < 4)
+    return true;
+
+  const vec3 box_lo = xp.cwiseMin(xc)
+                          .cwiseMin(xn)
+                          .cwiseMin(xnn)
+                          .cwiseMin(x_mid)
+                          .array() -
+                      min_clear;
+  const vec3 box_hi = xp.cwiseMax(xc)
+                          .cwiseMax(xn)
+                          .cwiseMax(xnn)
+                          .cwiseMax(x_mid)
+                          .array() +
+                      min_clear;
+
+  auto is_excluded = [&](int vid) -> bool {
+    for (int k = 0; k < n_excluded; ++k) {
+      if (excluded_verts[k] == vid)
+        return true;
+    }
+    return false;
+  };
+
+  for (int i0 = 0; i0 < n; ++i0) {
+    const CornerId cn = R.next(corner_id(i0));
+    const int i1 = static_cast<int>(cn);
+    if (i1 < 0 || i1 >= n || i1 == i0)
+      continue;
+    if (is_excluded(i0) || is_excluded(i1))
+      continue;
+
+    const vec3 &a = x[static_cast<size_t>(i0)];
+    const vec3 &b = x[static_cast<size_t>(i1)];
+    if (std::max(a[0], b[0]) < box_lo[0] || std::min(a[0], b[0]) > box_hi[0])
+      continue;
+    if (std::max(a[1], b[1]) < box_lo[1] || std::min(a[1], b[1]) > box_hi[1])
+      continue;
+    if (std::max(a[2], b[2]) < box_lo[2] || std::min(a[2], b[2]) > box_hi[2])
+      continue;
+
+    const real d_new =
+        std::min(segment_segment_closest(a, b, xp, x_mid).dist,
+                 segment_segment_closest(a, b, x_mid, xnn).dist);
+    if (d_new < min_clear) {
+      const real d_old =
+          std::min({segment_segment_closest(a, b, xp, xc).dist,
+                    segment_segment_closest(a, b, xc, xn).dist,
+                    segment_segment_closest(a, b, xn, xnn).dist});
+      if (d_new < shrink_ratio * d_old)
+        return false;
+    }
+  }
+  return true;
+}
+
 } // namespace rod
 } // namespace asawa
 } // namespace gaudi

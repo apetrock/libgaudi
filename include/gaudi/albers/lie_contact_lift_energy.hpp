@@ -669,7 +669,7 @@ inline void distribute_node_grads(
   for (const index_t id_signed : tree.bfs_order_) {
     const size_t uid = static_cast<size_t>(id_signed);
     const auto &node = tree.internal_nodes_[uid];
-    if (node.split == arp::UNULL)
+    if (node.split == k_null_node)
       continue;
     const real M = tree.mass(id_signed);
     vec6 b_cur = cur_b[uid] + node_b[uid];
@@ -702,10 +702,10 @@ inline void distribute_node_grads(
           cur_A[c] += A_cur;
       }
     };
-    push_child(arp::left_leaf(node),
-               arp::left_leaf(node) ? node.start : node.split);
-    push_child(arp::right_leaf(node),
-               arp::right_leaf(node) ? node.end : (node.split + 1));
+    push_child(left_leaf(node),
+               left_leaf(node) ? node.start : node.split);
+    push_child(right_leaf(node),
+               right_leaf(node) ? node.end : (node.split + 1));
   }
 }
 

@@ -41,7 +41,7 @@ GAUDI_TEST(slab_pierce_sphere_foot_has_slab) {
   asawa::shell::triangulate(*M);
   const std::vector<vec3> &x = asawa::const_get_vec_data(*M, 0);
 
-  arp::bvh_tree<3>::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
+  hepworth::block::triangle_ray_index::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
   GAUDI_ASSERT(tree != nullptr);
   const std::vector<index_t> face_map = M->get_face_map(true);
 
@@ -67,7 +67,7 @@ GAUDI_TEST(slab_pierce_nearest_inward_on_bunny) {
   std::vector<vec3> x = asawa::const_get_vec_data(*M, 0);
   asawa::center(x);
 
-  arp::bvh_tree<3>::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
+  hepworth::block::triangle_ray_index::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
   GAUDI_ASSERT(tree != nullptr);
   const std::vector<index_t> face_map = M->get_face_map(true);
 
@@ -209,7 +209,7 @@ GAUDI_TEST(slab_pierce_bunny_audit_load_verts) {
   std::vector<vec3> x = asawa::const_get_vec_data(*M, 0);
   asawa::center(x);
 
-  arp::bvh_tree<3>::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
+  hepworth::block::triangle_ray_index::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
   GAUDI_ASSERT(tree != nullptr);
   const std::vector<index_t> face_map = M->get_face_map(true);
   const hepworth::block::slab_pierce_config cfg;
@@ -255,7 +255,7 @@ GAUDI_TEST(slab_pierce_coarse_sphere_antipodal_fallback) {
   asawa::shell::triangulate(*M);
   std::vector<vec3> x = asawa::const_get_vec_data(*M, 0);
 
-  arp::bvh_tree<3>::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
+  hepworth::block::triangle_ray_index::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
   GAUDI_ASSERT(tree != nullptr);
   const std::vector<index_t> face_map = M->get_face_map(true);
   hepworth::block::slab_pierce_config cfg;
@@ -317,7 +317,7 @@ GAUDI_TEST(slab_prism_row_count_matches_arap) {
   asawa::init_vert_datum<vec3>(*M, vec3::Zero());
   const std::vector<vec3> &x = asawa::const_get_vec_data(*M, 0);
 
-  arp::bvh_tree<3>::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
+  hepworth::block::triangle_ray_index::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
   const std::vector<index_t> face_map = M->get_face_map(true);
   hepworth::block::slab_pierce_config cfg;
   const real avg = asawa::shell::avg_length(*M, x);
@@ -374,7 +374,7 @@ GAUDI_TEST(slab_prism_volume_rest_stable) {
   asawa::shell::triangulate(*M);
   const std::vector<vec3> &x = asawa::const_get_vec_data(*M, 0);
 
-  arp::bvh_tree<3>::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
+  hepworth::block::triangle_ray_index::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
   const std::vector<index_t> face_map = M->get_face_map(true);
   hepworth::block::slab_pierce_config cfg;
   const real avg = asawa::shell::avg_length(*M, x);
@@ -401,7 +401,7 @@ GAUDI_TEST(slab_prism_volume_gd_identity_at_rest) {
   asawa::shell::triangulate(*M);
   const std::vector<vec3> &x = asawa::const_get_vec_data(*M, 0);
 
-  arp::bvh_tree<3>::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
+  hepworth::block::triangle_ray_index::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
   const std::vector<index_t> face_map = M->get_face_map(true);
   hepworth::block::slab_pierce_config cfg;
   const real avg = asawa::shell::avg_length(*M, x);
@@ -433,7 +433,7 @@ GAUDI_TEST(slab_prism_twist_correction_identity_at_rest) {
   asawa::shell::triangulate(*M);
   const std::vector<vec3> &x = asawa::const_get_vec_data(*M, 0);
 
-  arp::bvh_tree<3>::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
+  hepworth::block::triangle_ray_index::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
   const std::vector<index_t> face_map = M->get_face_map(true);
   hepworth::block::slab_pierce_config cfg;
   const real avg = asawa::shell::avg_length(*M, x);
@@ -466,7 +466,7 @@ GAUDI_TEST(slab_shape_field_energy_zero_at_rest) {
   asawa::shell::triangulate(*M);
   const std::vector<vec3> &x = asawa::const_get_vec_data(*M, 0);
 
-  arp::bvh_tree<3>::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
+  hepworth::block::triangle_ray_index::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
   const std::vector<index_t> face_map = M->get_face_map(true);
   hepworth::block::slab_pierce_config cfg;
   const real avg = asawa::shell::avg_length(*M, x);
@@ -603,7 +603,7 @@ GAUDI_TEST(slab_rbf_field_energy_positive_on_perturb) {
   asawa::shell::triangulate(*M);
   const std::vector<vec3> x = asawa::const_get_vec_data(*M, 0);
 
-  arp::bvh_tree<3>::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
+  hepworth::block::triangle_ray_index::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
   const std::vector<index_t> face_map = M->get_face_map(true);
   hepworth::block::slab_pierce_config cfg;
   const real avg = asawa::shell::avg_length(*M, x);
@@ -657,7 +657,7 @@ inline bool build_one_slab_field_constraint(
   asawa::init_vert_datum<vec3>(*M, vec3::Zero());
   const std::vector<vec3> &x = asawa::const_get_vec_data(*M, 0);
 
-  arp::bvh_tree<3>::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
+  hepworth::block::triangle_ray_index::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
   const std::vector<index_t> face_map = M->get_face_map(true);
   hepworth::block::slab_pierce_config cfg;
 
@@ -743,7 +743,7 @@ inline real max_far_field_tap(
     hepworth::block::slab_field_family family, real w_field,
     hepworth::block::field_live_update field_live, real min_dist) {
   asawa::get_vec_data(*M, 0) = x_deformed;
-  arp::bvh_tree<3>::ptr tree =
+  hepworth::block::triangle_ray_index::ptr tree =
       hepworth::block::make_shell_face_bvh(*M, x_deformed);
   const std::vector<index_t> face_map = M->get_face_map(true);
   hepworth::block::slab_pierce_config pierce_cfg;
@@ -1574,7 +1574,7 @@ GAUDI_TEST(shape_field_gd_partial_stationarity) {
   asawa::shell::triangulate(*M);
   const std::vector<vec3> &x = asawa::const_get_vec_data(*M, 0);
 
-  arp::bvh_tree<3>::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
+  hepworth::block::triangle_ray_index::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
   const std::vector<index_t> face_map = M->get_face_map(true);
   hepworth::block::slab_pierce_config cfg;
   const real avg = asawa::shell::avg_length(*M, x);
@@ -1627,7 +1627,7 @@ GAUDI_TEST(slab_wedge_strain_zero_at_rest) {
   asawa::shell::triangulate(*M);
   const std::vector<vec3> &x = asawa::const_get_vec_data(*M, 0);
 
-  arp::bvh_tree<3>::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
+  hepworth::block::triangle_ray_index::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
   const std::vector<index_t> face_map = M->get_face_map(true);
   hepworth::block::slab_pierce_config cfg;
   const real avg = asawa::shell::avg_length(*M, x);
@@ -1658,7 +1658,7 @@ GAUDI_TEST(slab_wedge_strain_gn_identity_at_rest) {
   asawa::shell::triangulate(*M);
   const std::vector<vec3> &x = asawa::const_get_vec_data(*M, 0);
 
-  arp::bvh_tree<3>::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
+  hepworth::block::triangle_ray_index::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
   const std::vector<index_t> face_map = M->get_face_map(true);
   hepworth::block::slab_pierce_config cfg;
   const real avg = asawa::shell::avg_length(*M, x);
@@ -1689,7 +1689,7 @@ GAUDI_TEST(slab_prism_divergence_gd_reduces_volume_error) {
   asawa::shell::triangulate(*M);
   std::vector<vec3> x = asawa::const_get_vec_data(*M, 0);
 
-  arp::bvh_tree<3>::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
+  hepworth::block::triangle_ray_index::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
   const std::vector<index_t> face_map = M->get_face_map(true);
   hepworth::block::slab_pierce_config cfg;
   const real avg = asawa::shell::avg_length(*M, x);
@@ -2104,7 +2104,7 @@ GAUDI_TEST(shape_field_sphere_opposing_rings_energy_probe) {
     if (x[static_cast<size_t>(i)].y() > x[static_cast<size_t>(north)].y())
       north = static_cast<index_t>(i);
 
-  arp::bvh_tree<3>::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
+  hepworth::block::triangle_ray_index::ptr tree = hepworth::block::make_shell_face_bvh(*M, x);
   GAUDI_ASSERT(tree);
   const std::vector<index_t> face_map = M->get_face_map(true);
   const real avg = asawa::shell::avg_length(*M, x);

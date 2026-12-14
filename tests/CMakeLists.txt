@@ -84,6 +84,11 @@ target_link_libraries(view_framing_tests PRIVATE gaudi::core gaudi::headless)
 gaudi_msvc_disable_parallel_cl_writers(view_framing_tests)
 add_test(NAME view_framing_tests COMMAND view_framing_tests)
 
+add_executable(asawa_spatial_tests asawa_spatial_tests.cpp)
+target_link_libraries(asawa_spatial_tests PRIVATE gaudi::core gaudi::headless)
+gaudi_msvc_disable_parallel_cl_writers(asawa_spatial_tests)
+add_test(NAME asawa_spatial_tests COMMAND asawa_spatial_tests)
+
 # liblombardi tests need access to ext/liblombardi/include
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../../../ext/liblombardi/include)
 

@@ -132,6 +132,7 @@ find_catalog_duplicates(const std::vector<braid> &catalog) {
 
 /// Unified knot / link parser & dispatcher. Supports string specs:
 /// - `"W(strands,frames)"` / `"plain_weave"` / `"plane_weave"`
+/// - `"TR(strands,count[,sign])"` / `"triangles"`
 /// - `"R(strands,crossings[,seed])"` / `"random"`
 /// - `"T(M,N[,sign])"` / `"torus"`
 /// - `"M/N"` / `"rational"`
@@ -157,6 +158,8 @@ inline braid make_knot(const knot_spec &spec,
 
   if (knot_is_plain_weave(s))
     return make_plain_weave(spec.strands, spec.frames);
+  if (s == "triangles" || s == "triangle_chain" || s == "borromean_chain")
+    return make_triangle_braid(spec.strands, spec.frames, spec.sign);
   if (s == "random")
     return make_random_braid(spec.strands, spec.frames, spec.seed);
   if (s == "torus")
@@ -184,6 +187,14 @@ inline braid make_knot(const knot_spec &spec,
     if (args.size() != 2)
       throw std::runtime_error("make_knot: expected W(strands,frames)");
     return make_plain_weave(args[0], args[1]);
+  }
+  if (match_paren("TR", inner) || match_paren("triangles", inner)) {
+    const std::vector<int> args = detail::parse_int_list(inner, ',');
+    if (args.size() != 2 && args.size() != 3)
+      throw std::runtime_error(
+          "make_knot: expected TR(strands,count[,sign])");
+    return make_triangle_braid(args[0], args[1],
+                               args.size() == 3 ? args[2] : spec.sign);
   }
   if (match_paren("R", inner) || match_paren("random", inner)) {
     const std::vector<int> args = detail::parse_int_list(inner, ',');

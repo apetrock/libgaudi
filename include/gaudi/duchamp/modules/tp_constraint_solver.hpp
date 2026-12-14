@@ -736,8 +736,151 @@ private:
   real w_ = 0;
 };
 
-/// Weighted C1. Residual is the second difference x_prev - 2 x + x_next.
-/// Slack on each scalar row is 1/w. w <= 0 adds no rows.
+namespace continuity_constraint_detail {
+
+inline uint64_t rod_topo_hash(const asawa::rod::rod &rod) {
+  uint64_t h = 14695981039346656037ULL;
+  auto mix = [&](uint64_t v) {
+    h ^= v;
+    h *= 1099511628211ULL;
+  };
+  const int nc = static_cast<int>(rod.corner_count());
+  mix(static_cast<uint64_t>(nc));
+  for (int i = 0; i < nc; ++i) {
+    const auto ci = asawa::rod::corner_id(i);
+    mix(static_cast<uint64_t>(
+        static_cast<uint32_t>(static_cast<int>(rod.prev(ci)))));
+    mix(static_cast<uint64_t>(
+        static_cast<uint32_t>(static_cast<int>(rod.next(ci)))));
+  }
+  return h;
+}
+
+inline void compute_vertex_spacing_and_tangents(
+    const asawa::rod::rod &rod, std::vector<real> &h_out,
+    std::vector<vec3> *T_out = nullptr) {
+  const auto &x = rod.x();
+  const size_t n = x.size();
+  h_out.assign(n, real(1));
+  if (T_out)
+    T_out->assign(n, vec3::Zero());
+  if (n == 0)
+    return;
+
+  real l_sum = real(0);
+  size_t edge_cnt = 0;
+  for (size_t i = 0; i < n; ++i) {
+    const auto ci = asawa::rod::corner_id(static_cast<int>(i));
+    const auto cn = rod.next(ci);
+    if (cn < asawa::rod::corner_id(0))
+      continue;
+    const size_t in = static_cast<size_t>(static_cast<int>(cn));
+    if (in >= n)
+      continue;
+    l_sum += (x[in] - x[i]).norm();
+    ++edge_cnt;
+  }
+  const real l_avg =
+      (edge_cnt > 0) ? (l_sum / static_cast<real>(edge_cnt)) : real(1);
+  const real h_min = std::max(real(1e-3) * l_avg, real(1e-6));
+
+  for (size_t i = 0; i < n; ++i) {
+    const auto ci = asawa::rod::corner_id(static_cast<int>(i));
+    const auto cp = rod.prev(ci);
+    const auto cn = rod.next(ci);
+    const bool has_p =
+        (cp >= asawa::rod::corner_id(0)) &&
+        (static_cast<size_t>(static_cast<int>(cp)) < n);
+    const bool has_n =
+        (cn >= asawa::rod::corner_id(0)) &&
+        (static_cast<size_t>(static_cast<int>(cn)) < n);
+
+    real lm = real(0);
+    real lp = real(0);
+    vec3 tvec = vec3::Zero();
+    if (has_p && has_n) {
+      const size_t ip = static_cast<size_t>(static_cast<int>(cp));
+      const size_t in = static_cast<size_t>(static_cast<int>(cn));
+      lm = (x[i] - x[ip]).norm();
+      lp = (x[in] - x[i]).norm();
+      tvec = x[in] - x[ip];
+      h_out[i] = std::max(real(0.5) * (lm + lp), h_min);
+    } else if (has_p) {
+      const size_t ip = static_cast<size_t>(static_cast<int>(cp));
+      lm = (x[i] - x[ip]).norm();
+      tvec = x[i] - x[ip];
+      h_out[i] = std::max(lm, h_min);
+    } else if (has_n) {
+      const size_t in = static_cast<size_t>(static_cast<int>(cn));
+      lp = (x[in] - x[i]).norm();
+      tvec = x[in] - x[i];
+      h_out[i] = std::max(lp, h_min);
+    } else {
+      h_out[i] = h_min;
+    }
+
+    if (T_out) {
+      const real tn = tvec.norm();
+      if (tn > real(1e-12))
+        (*T_out)[i] = tvec / tn;
+    }
+  }
+}
+
+inline void tangent_ortho_basis(const vec3 &T, vec3 &u, vec3 &v) {
+  const vec3 ref =
+      (std::abs(T[2]) < real(0.9)) ? vec3(0, 0, 1) : vec3(1, 0, 0);
+  u = ref - ref.dot(T) * T;
+  const real un = u.norm();
+  if (un > real(1e-12)) {
+    u /= un;
+  } else {
+    u = vec3::UnitX();
+  }
+  v = T.cross(u);
+  const real vn = v.norm();
+  if (vn > real(1e-12)) {
+    v /= vn;
+  } else {
+    v = vec3::UnitY();
+  }
+}
+
+struct vertex_spacing_cache {
+  std::vector<real> h;
+  std::vector<vec3> T;
+  size_t n = 0;
+  uint64_t hash = 0;
+
+  void prepare(const asawa::rod::rod &rod, bool need_T) {
+    compute_vertex_spacing_and_tangents(rod, h, need_T ? &T : nullptr);
+    n = rod.x().size();
+    hash = rod_topo_hash(rod);
+  }
+
+  void resolve(const asawa::rod::rod &rod, bool need_T,
+               const std::vector<real> *&h_ptr,
+               const std::vector<vec3> *&T_ptr,
+               std::vector<real> &h_scratch,
+               std::vector<vec3> &T_scratch) const {
+    if (rod.x().size() == n && h.size() == n && (!need_T || T.size() == n) &&
+        rod_topo_hash(rod) == hash) {
+      h_ptr = &h;
+      T_ptr = need_T ? &T : nullptr;
+      return;
+    }
+    compute_vertex_spacing_and_tangents(rod, h_scratch,
+                                        need_T ? &T_scratch : nullptr);
+    h_ptr = &h_scratch;
+    T_ptr = need_T ? &T_scratch : nullptr;
+  }
+};
+
+} // namespace continuity_constraint_detail
+
+/// Weighted C1 bending: s_i (x_prev - 2 x + x_next) with s_i = h_i^{-3/2}
+/// so 0.5 ||phi||^2 integrates 0.5 int ||gamma''||^2 ds consistently across
+/// mesh resolutions and MG coarse levels. Slack on each scalar row is 1/w.
 class sobolev_c1_constraint : public sobolev_constraint {
 public:
   explicit sobolev_c1_constraint(real w) : w_(w) {}
@@ -748,12 +891,23 @@ public:
 
   real weight() const override { return w_; }
 
+  void prepare_step(const asawa::rod::rod &rod) override {
+    cache_.prepare(rod, false);
+  }
+
   void residual(const asawa::rod::rod &rod,
                 std::vector<real> &phi) const override {
     if (!(w_ > real(0)))
       return;
     const auto &x = rod.x();
     const size_t n = x.size();
+    const std::vector<real> *h_ptr = nullptr;
+    const std::vector<vec3> *T_unused = nullptr;
+    std::vector<real> h_scratch;
+    std::vector<vec3> T_scratch;
+    cache_.resolve(rod, false, h_ptr, T_unused, h_scratch, T_scratch);
+    const auto &h = *h_ptr;
+
     for (size_t i = 0; i < n; ++i) {
       const auto ci = asawa::rod::corner_id(static_cast<int>(i));
       const auto cp = rod.prev(ci);
@@ -764,7 +918,9 @@ public:
       const size_t in = static_cast<size_t>(static_cast<int>(cn));
       if (ip >= n || in >= n)
         continue;
-      const vec3 d = x[ip] - real(2) * x[i] + x[in];
+      const real hi = h[i];
+      const real s = real(1) / (hi * std::sqrt(hi));
+      const vec3 d = s * (x[ip] - real(2) * x[i] + x[in]);
       phi.push_back(d[0]);
       phi.push_back(d[1]);
       phi.push_back(d[2]);
@@ -777,6 +933,13 @@ public:
       return;
     const auto &x = rod.x();
     const size_t n = x.size();
+    const std::vector<real> *h_ptr = nullptr;
+    const std::vector<vec3> *T_unused = nullptr;
+    std::vector<real> h_scratch;
+    std::vector<vec3> T_scratch;
+    cache_.resolve(rod, false, h_ptr, T_unused, h_scratch, T_scratch);
+    const auto &h = *h_ptr;
+
     const real slack = real(1) / w_;
     for (size_t i = 0; i < n; ++i) {
       const auto ci = asawa::rod::corner_id(static_cast<int>(i));
@@ -789,13 +952,15 @@ public:
       if (ip < 0 || in < 0 || static_cast<size_t>(ip) >= n ||
           static_cast<size_t>(in) >= n)
         continue;
+      const real hi = h[i];
+      const real s = real(1) / (hi * std::sqrt(hi));
       for (int ax = 0; ax < 3; ++ax) {
         vec3 ep = vec3::Zero();
         vec3 ec = vec3::Zero();
         vec3 en = vec3::Zero();
-        ep[ax] = real(1);
-        ec[ax] = real(-2);
-        en[ax] = real(1);
+        ep[ax] = s;
+        ec[ax] = real(-2) * s;
+        en[ax] = s;
         sobolev_constraint_row row;
         row.slack = slack;
         row.terms.push_back({ip, ep});
@@ -808,11 +973,14 @@ public:
 
 private:
   real w_ = 1.0;
+  continuity_constraint_detail::vertex_spacing_cache cache_;
 };
 
-/// Weighted C2. Residual is the third difference
-/// -x_{i-2} + 2 x_{i-1} - 2 x_{i+1} + x_{i+2} (center coefficient 0).
-/// Slack on each scalar row is 1/w. w <= 0 adds no rows.
+/// Weighted C2 circularity / min-jerk: normal projection perpendicular to T_i
+/// of s_i (-x_{i-2} + 2 x_{i-1} - 2 x_{i+1} + x_{i+2}) with
+/// s_i = (2 h_i^{5/2})^{-1}, so 0.5 ||phi||^2 integrates
+/// 0.5 int ||(I - T T^T) gamma'''||^2 ds = 0.5 int (kappa'^2 + kappa^2 tau^2) ds
+/// and vanishes identically on every circle. Slack on each scalar row is 1/w.
 class sobolev_c2_constraint : public sobolev_constraint {
 public:
   explicit sobolev_c2_constraint(real w) : w_(w) {}
@@ -823,22 +991,39 @@ public:
 
   real weight() const override { return w_; }
 
+  void prepare_step(const asawa::rod::rod &rod) override {
+    cache_.prepare(rod, true);
+  }
+
   void residual(const asawa::rod::rod &rod,
                 std::vector<real> &phi) const override {
     if (!(w_ > real(0)))
       return;
     const auto &x = rod.x();
+    const std::vector<real> *h_ptr = nullptr;
+    const std::vector<vec3> *T_ptr = nullptr;
+    std::vector<real> h_scratch;
+    std::vector<vec3> T_scratch;
+    cache_.resolve(rod, true, h_ptr, T_ptr, h_scratch, T_scratch);
+    const auto &h = *h_ptr;
+    const auto &T = *T_ptr;
+
     int im2 = 0, im1 = 0, ip1 = 0, ip2 = 0;
     for (size_t i = 0; i < x.size(); ++i) {
+      if (!(T[i].squaredNorm() > real(0.5)))
+        continue;
       if (!stencil(rod, static_cast<int>(i), im2, im1, ip1, ip2))
         continue;
-      const vec3 d = -x[static_cast<size_t>(im2)] +
-                     real(2) * x[static_cast<size_t>(im1)] -
-                     real(2) * x[static_cast<size_t>(ip1)] +
-                     x[static_cast<size_t>(ip2)];
-      phi.push_back(d[0]);
-      phi.push_back(d[1]);
-      phi.push_back(d[2]);
+      const real hi = h[i];
+      const real s = real(1) / (real(2) * hi * hi * std::sqrt(hi));
+      const vec3 d = s * (-x[static_cast<size_t>(im2)] +
+                          real(2) * x[static_cast<size_t>(im1)] -
+                          real(2) * x[static_cast<size_t>(ip1)] +
+                          x[static_cast<size_t>(ip2)]);
+      vec3 u, v;
+      continuity_constraint_detail::tangent_ortho_basis(T[i], u, v);
+      phi.push_back(u.dot(d));
+      phi.push_back(v.dot(d));
     }
   }
 
@@ -846,21 +1031,33 @@ public:
                 std::vector<sobolev_constraint_row> &rows) const override {
     if (!(w_ > real(0)))
       return;
+    const std::vector<real> *h_ptr = nullptr;
+    const std::vector<vec3> *T_ptr = nullptr;
+    std::vector<real> h_scratch;
+    std::vector<vec3> T_scratch;
+    cache_.resolve(rod, true, h_ptr, T_ptr, h_scratch, T_scratch);
+    const auto &h = *h_ptr;
+    const auto &T = *T_ptr;
+
     const real slack = real(1) / w_;
     int im2 = 0, im1 = 0, ip1 = 0, ip2 = 0;
     for (size_t i = 0; i < rod.x().size(); ++i) {
+      if (!(T[i].squaredNorm() > real(0.5)))
+        continue;
       if (!stencil(rod, static_cast<int>(i), im2, im1, ip1, ip2))
         continue;
+      const real hi = h[i];
+      const real s = real(1) / (real(2) * hi * hi * std::sqrt(hi));
       const int id[4] = {im2, im1, ip1, ip2};
-      const real coeff[4] = {real(-1), real(2), real(-2), real(1)};
-      for (int ax = 0; ax < 3; ++ax) {
+      const real coeff[4] = {-s, real(2) * s, real(-2) * s, s};
+      vec3 basis[2];
+      continuity_constraint_detail::tangent_ortho_basis(T[i], basis[0],
+                                                        basis[1]);
+      for (int ax = 0; ax < 2; ++ax) {
         sobolev_constraint_row row;
         row.slack = slack;
-        for (int k = 0; k < 4; ++k) {
-          vec3 e = vec3::Zero();
-          e[ax] = coeff[k];
-          row.terms.push_back({id[k], e});
-        }
+        for (int k = 0; k < 4; ++k)
+          row.terms.push_back({id[k], coeff[k] * basis[ax]});
         rows.push_back(std::move(row));
       }
     }
@@ -892,10 +1089,11 @@ private:
   }
 
   real w_ = 1.0;
+  continuity_constraint_detail::vertex_spacing_cache cache_;
 };
 
-/// Wider second difference, four edges across: x_{i-2} - 2 x_i + x_{i+2}.
-/// The residual points at the chord of that window. w <= 0 adds no rows.
+/// Wider second difference, four edges across: s_i (x_{i-2} - 2 x_i + x_{i+2})
+/// with s_i = (4 h_i^{3/2})^{-1}. w <= 0 adds no rows.
 class sobolev_c4_constraint : public sobolev_constraint {
 public:
   explicit sobolev_c4_constraint(real w) : w_(w) {}
@@ -906,17 +1104,30 @@ public:
 
   real weight() const override { return w_; }
 
+  void prepare_step(const asawa::rod::rod &rod) override {
+    cache_.prepare(rod, false);
+  }
+
   void residual(const asawa::rod::rod &rod,
                 std::vector<real> &phi) const override {
     if (!(w_ > real(0)))
       return;
     const auto &x = rod.x();
+    const std::vector<real> *h_ptr = nullptr;
+    const std::vector<vec3> *T_unused = nullptr;
+    std::vector<real> h_scratch;
+    std::vector<vec3> T_scratch;
+    cache_.resolve(rod, false, h_ptr, T_unused, h_scratch, T_scratch);
+    const auto &h = *h_ptr;
+
     int im2 = 0, ip2 = 0;
     for (size_t i = 0; i < x.size(); ++i) {
       if (!ends(rod, static_cast<int>(i), im2, ip2))
         continue;
-      const vec3 d = x[static_cast<size_t>(im2)] - real(2) * x[i] +
-                     x[static_cast<size_t>(ip2)];
+      const real hi = h[i];
+      const real s = real(1) / (real(4) * hi * std::sqrt(hi));
+      const vec3 d = s * (x[static_cast<size_t>(im2)] - real(2) * x[i] +
+                          x[static_cast<size_t>(ip2)]);
       phi.push_back(d[0]);
       phi.push_back(d[1]);
       phi.push_back(d[2]);
@@ -927,18 +1138,27 @@ public:
                 std::vector<sobolev_constraint_row> &rows) const override {
     if (!(w_ > real(0)))
       return;
+    const std::vector<real> *h_ptr = nullptr;
+    const std::vector<vec3> *T_unused = nullptr;
+    std::vector<real> h_scratch;
+    std::vector<vec3> T_scratch;
+    cache_.resolve(rod, false, h_ptr, T_unused, h_scratch, T_scratch);
+    const auto &h = *h_ptr;
+
     const real slack = real(1) / w_;
     int im2 = 0, ip2 = 0;
     for (size_t i = 0; i < rod.x().size(); ++i) {
       if (!ends(rod, static_cast<int>(i), im2, ip2))
         continue;
+      const real hi = h[i];
+      const real s = real(1) / (real(4) * hi * std::sqrt(hi));
       for (int ax = 0; ax < 3; ++ax) {
         vec3 em = vec3::Zero();
         vec3 ec = vec3::Zero();
         vec3 ep = vec3::Zero();
-        em[ax] = real(1);
-        ec[ax] = real(-2);
-        ep[ax] = real(1);
+        em[ax] = s;
+        ec[ax] = real(-2) * s;
+        ep[ax] = s;
         sobolev_constraint_row row;
         row.slack = slack;
         row.terms.push_back({im2, em});
@@ -971,25 +1191,12 @@ private:
   }
 
   real w_ = 1.0;
+  continuity_constraint_detail::vertex_spacing_cache cache_;
 };
 
 namespace dupin_constraint_detail {
 
-inline uint64_t rod_topo_hash(const asawa::rod::rod &rod) {
-  uint64_t h = 14695981039346656037ULL;
-  auto mix = [&](uint64_t v) {
-    h ^= v;
-    h *= 1099511628211ULL;
-  };
-  const int nc = static_cast<int>(rod.corner_count());
-  mix(static_cast<uint64_t>(nc));
-  for (int i = 0; i < nc; ++i) {
-    const auto ci = asawa::rod::corner_id(i);
-    mix(static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int>(rod.prev(ci)))));
-    mix(static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int>(rod.next(ci)))));
-  }
-  return h;
-}
+using continuity_constraint_detail::rod_topo_hash;
 
 inline std::vector<std::vector<int>> extract_closed_loops(const asawa::rod::rod &rod) {
   std::vector<std::vector<int>> loops;
@@ -1239,9 +1446,9 @@ inline void compute_dupin_binormals(const asawa::rod::rod &rod,
 
 } // namespace dupin_constraint_detail
 
-/// Dupin-binormal C1 / geodesic curvature: b_i . (x_prev - 2 x_i + x_next),
-/// where b_i = T_i x n_in is tangent to the local Dupin surface and normal to
-/// the curve. Leaves normal separation and total_length flow unconstrained.
+/// Dupin-binormal C1 / geodesic curvature: s_i b_i . (x_prev - 2 x_i + x_next),
+/// where s_i = h_i^{-3/2} and b_i = T_i x n_in is tangent to the local Dupin
+/// surface and normal to the curve.
 class sobolev_dupin_c1_constraint : public sobolev_constraint {
 public:
   explicit sobolev_dupin_c1_constraint(real w) : w_(w) {}
@@ -1254,16 +1461,21 @@ public:
 
   void prepare_step(const asawa::rod::rod &rod) override {
     dupin_constraint_detail::compute_dupin_binormals(rod, cached_b_);
-    cached_n_ = rod.x().size();
-    cached_hash_ = dupin_constraint_detail::rod_topo_hash(rod);
+    cache_.prepare(rod, false);
   }
 
   void residual(const asawa::rod::rod &rod,
                 std::vector<real> &phi) const override {
     if (!(w_ > real(0)))
       return;
-    std::vector<vec3> scratch;
-    const std::vector<vec3> &b = resolve_b(rod, scratch);
+    std::vector<vec3> b_scratch;
+    std::vector<real> h_scratch;
+    const std::vector<vec3> *b_ptr = nullptr;
+    const std::vector<real> *h_ptr = nullptr;
+    resolve_b_h(rod, b_ptr, h_ptr, b_scratch, h_scratch);
+    const auto &b = *b_ptr;
+    const auto &h = *h_ptr;
+
     const auto &x = rod.x();
     const size_t n = x.size();
     for (size_t i = 0; i < n; ++i) {
@@ -1278,7 +1490,9 @@ public:
       const size_t in = static_cast<size_t>(static_cast<int>(cn));
       if (ip >= n || in >= n)
         continue;
-      const vec3 d = x[ip] - real(2) * x[i] + x[in];
+      const real hi = h[i];
+      const real s = real(1) / (hi * std::sqrt(hi));
+      const vec3 d = s * (x[ip] - real(2) * x[i] + x[in]);
       phi.push_back(b[i].dot(d));
     }
   }
@@ -1287,8 +1501,14 @@ public:
                 std::vector<sobolev_constraint_row> &rows) const override {
     if (!(w_ > real(0)))
       return;
-    std::vector<vec3> scratch;
-    const std::vector<vec3> &b = resolve_b(rod, scratch);
+    std::vector<vec3> b_scratch;
+    std::vector<real> h_scratch;
+    const std::vector<vec3> *b_ptr = nullptr;
+    const std::vector<real> *h_ptr = nullptr;
+    resolve_b_h(rod, b_ptr, h_ptr, b_scratch, h_scratch);
+    const auto &b = *b_ptr;
+    const auto &h = *h_ptr;
+
     const auto &x = rod.x();
     const size_t n = x.size();
     const real slack = real(1) / w_;
@@ -1305,35 +1525,46 @@ public:
       if (ip < 0 || in < 0 || static_cast<size_t>(ip) >= n ||
           static_cast<size_t>(in) >= n)
         continue;
+      const real hi = h[i];
+      const real s = real(1) / (hi * std::sqrt(hi));
+      const vec3 sb = s * b[i];
       sobolev_constraint_row row;
       row.slack = slack;
-      row.terms.push_back({ip, b[i]});
-      row.terms.push_back({static_cast<int>(i), real(-2) * b[i]});
-      row.terms.push_back({in, b[i]});
+      row.terms.push_back({ip, sb});
+      row.terms.push_back({static_cast<int>(i), real(-2) * sb});
+      row.terms.push_back({in, sb});
       rows.push_back(std::move(row));
     }
   }
 
 private:
-  const std::vector<vec3> &resolve_b(const asawa::rod::rod &rod,
-                                     std::vector<vec3> &scratch) const {
-    if (rod.x().size() == cached_n_ && cached_b_.size() == cached_n_ &&
-        dupin_constraint_detail::rod_topo_hash(rod) == cached_hash_) {
-      return cached_b_;
+  void resolve_b_h(const asawa::rod::rod &rod,
+                   const std::vector<vec3> *&b_ptr,
+                   const std::vector<real> *&h_ptr,
+                   std::vector<vec3> &b_scratch,
+                   std::vector<real> &h_scratch) const {
+    if (rod.x().size() == cache_.n && cached_b_.size() == cache_.n &&
+        cache_.h.size() == cache_.n &&
+        dupin_constraint_detail::rod_topo_hash(rod) == cache_.hash) {
+      b_ptr = &cached_b_;
+      h_ptr = &cache_.h;
+      return;
     }
-    dupin_constraint_detail::compute_dupin_binormals(rod, scratch);
-    return scratch;
+    dupin_constraint_detail::compute_dupin_binormals(rod, b_scratch);
+    continuity_constraint_detail::compute_vertex_spacing_and_tangents(
+        rod, h_scratch, nullptr);
+    b_ptr = &b_scratch;
+    h_ptr = &h_scratch;
   }
 
   real w_ = 1.0;
   std::vector<vec3> cached_b_;
-  size_t cached_n_ = 0;
-  uint64_t cached_hash_ = 0;
+  continuity_constraint_detail::vertex_spacing_cache cache_;
 };
 
 /// Dupin-binormal C2 / geodesic min-jerk:
-/// b_i . (-x_{i-2} + 2 x_{i-1} - 2 x_{i+1} + x_{i+2}), projected into the
-/// local Dupin surface nullspace (orthogonal to both n_in and T).
+/// s_i b_i . (-x_{i-2} + 2 x_{i-1} - 2 x_{i+1} + x_{i+2}), with
+/// s_i = (2 h_i^{5/2})^{-1}, projected into the local Dupin surface nullspace.
 class sobolev_dupin_c2_constraint : public sobolev_constraint {
 public:
   explicit sobolev_dupin_c2_constraint(real w) : w_(w) {}
@@ -1346,16 +1577,21 @@ public:
 
   void prepare_step(const asawa::rod::rod &rod) override {
     dupin_constraint_detail::compute_dupin_binormals(rod, cached_b_);
-    cached_n_ = rod.x().size();
-    cached_hash_ = dupin_constraint_detail::rod_topo_hash(rod);
+    cache_.prepare(rod, false);
   }
 
   void residual(const asawa::rod::rod &rod,
                 std::vector<real> &phi) const override {
     if (!(w_ > real(0)))
       return;
-    std::vector<vec3> scratch;
-    const std::vector<vec3> &b = resolve_b(rod, scratch);
+    std::vector<vec3> b_scratch;
+    std::vector<real> h_scratch;
+    const std::vector<vec3> *b_ptr = nullptr;
+    const std::vector<real> *h_ptr = nullptr;
+    resolve_b_h(rod, b_ptr, h_ptr, b_scratch, h_scratch);
+    const auto &b = *b_ptr;
+    const auto &h = *h_ptr;
+
     const auto &x = rod.x();
     int im2 = 0, im1 = 0, ip1 = 0, ip2 = 0;
     for (size_t i = 0; i < x.size(); ++i) {
@@ -1363,10 +1599,12 @@ public:
         continue;
       if (!stencil(rod, static_cast<int>(i), im2, im1, ip1, ip2))
         continue;
-      const vec3 d = -x[static_cast<size_t>(im2)] +
-                     real(2) * x[static_cast<size_t>(im1)] -
-                     real(2) * x[static_cast<size_t>(ip1)] +
-                     x[static_cast<size_t>(ip2)];
+      const real hi = h[i];
+      const real s = real(1) / (real(2) * hi * hi * std::sqrt(hi));
+      const vec3 d = s * (-x[static_cast<size_t>(im2)] +
+                          real(2) * x[static_cast<size_t>(im1)] -
+                          real(2) * x[static_cast<size_t>(ip1)] +
+                          x[static_cast<size_t>(ip2)]);
       phi.push_back(b[i].dot(d));
     }
   }
@@ -1375,8 +1613,14 @@ public:
                 std::vector<sobolev_constraint_row> &rows) const override {
     if (!(w_ > real(0)))
       return;
-    std::vector<vec3> scratch;
-    const std::vector<vec3> &b = resolve_b(rod, scratch);
+    std::vector<vec3> b_scratch;
+    std::vector<real> h_scratch;
+    const std::vector<vec3> *b_ptr = nullptr;
+    const std::vector<real> *h_ptr = nullptr;
+    resolve_b_h(rod, b_ptr, h_ptr, b_scratch, h_scratch);
+    const auto &b = *b_ptr;
+    const auto &h = *h_ptr;
+
     const real slack = real(1) / w_;
     int im2 = 0, im1 = 0, ip1 = 0, ip2 = 0;
     for (size_t i = 0; i < rod.x().size(); ++i) {
@@ -1384,25 +1628,37 @@ public:
         continue;
       if (!stencil(rod, static_cast<int>(i), im2, im1, ip1, ip2))
         continue;
+      const real hi = h[i];
+      const real s = real(1) / (real(2) * hi * hi * std::sqrt(hi));
+      const vec3 sb = s * b[i];
       sobolev_constraint_row row;
       row.slack = slack;
-      row.terms.push_back({im2, -b[i]});
-      row.terms.push_back({im1, real(2) * b[i]});
-      row.terms.push_back({ip1, real(-2) * b[i]});
-      row.terms.push_back({ip2, b[i]});
+      row.terms.push_back({im2, -sb});
+      row.terms.push_back({im1, real(2) * sb});
+      row.terms.push_back({ip1, real(-2) * sb});
+      row.terms.push_back({ip2, sb});
       rows.push_back(std::move(row));
     }
   }
 
 private:
-  const std::vector<vec3> &resolve_b(const asawa::rod::rod &rod,
-                                     std::vector<vec3> &scratch) const {
-    if (rod.x().size() == cached_n_ && cached_b_.size() == cached_n_ &&
-        dupin_constraint_detail::rod_topo_hash(rod) == cached_hash_) {
-      return cached_b_;
+  void resolve_b_h(const asawa::rod::rod &rod,
+                   const std::vector<vec3> *&b_ptr,
+                   const std::vector<real> *&h_ptr,
+                   std::vector<vec3> &b_scratch,
+                   std::vector<real> &h_scratch) const {
+    if (rod.x().size() == cache_.n && cached_b_.size() == cache_.n &&
+        cache_.h.size() == cache_.n &&
+        dupin_constraint_detail::rod_topo_hash(rod) == cache_.hash) {
+      b_ptr = &cached_b_;
+      h_ptr = &cache_.h;
+      return;
     }
-    dupin_constraint_detail::compute_dupin_binormals(rod, scratch);
-    return scratch;
+    dupin_constraint_detail::compute_dupin_binormals(rod, b_scratch);
+    continuity_constraint_detail::compute_vertex_spacing_and_tangents(
+        rod, h_scratch, nullptr);
+    b_ptr = &b_scratch;
+    h_ptr = &h_scratch;
   }
 
   static bool stencil(const asawa::rod::rod &rod, int i, int &im2, int &im1,
@@ -1431,8 +1687,7 @@ private:
 
   real w_ = 1.0;
   std::vector<vec3> cached_b_;
-  size_t cached_n_ = 0;
-  uint64_t cached_hash_ = 0;
+  continuity_constraint_detail::vertex_spacing_cache cache_;
 };
 
 /// Unilateral edge-edge contact nullspace constraint.

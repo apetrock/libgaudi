@@ -39,7 +39,7 @@ namespace arp {
 // Standalone primitive-distance callbacks (used by asawa shell dynamics).
 // Kept verbatim from the legacy tree; not tied to the tree structure.
 // ---------------------------------------------------------------------------
-real pnt_tri_min(const index_t &idT, //
+inline real pnt_tri_min(const index_t &idT, //
                  const std::vector<index_t> &t_inds,
                  const vector<vec3> &t_x, //
                  const index_t &idS,      //
@@ -65,7 +65,7 @@ real pnt_tri_min(const index_t &idT, //
   return cp[0];
 };
 
-real line_line_min(const index_t &idT, //
+inline real line_line_min(const index_t &idT, //
                    const std::vector<index_t> &t_inds,
                    const vector<vec3> &t_x, //
                    const index_t &idS,      //

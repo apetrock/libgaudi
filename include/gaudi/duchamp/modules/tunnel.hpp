@@ -37,7 +37,7 @@ std::vector<std::vector<vec3>> tunnel(asawa::shell::shell &M,
     total_weight += weights[i];
   }
 
-  Shell_Tree_Type::ptr face_tree = arp::T3::create(face_vert_ids, x, 16);
+  Shell_Tree_Type::ptr face_tree = Shell_Tree_Type::create(face_vert_ids, x, 16);
   // calder::test_extents(*face_tree);
   //  calder::test_pyramid_scalar(*face_tree, face_ids, weights);
 
@@ -119,7 +119,7 @@ std::vector<std::vector<vec3>> tunnel(asawa::shell::shell &M,
                           const std::vector<calder::datum::ptr> &data,
                           Shell_Sum_Type::Node_Type node_type,
                           const Shell_Tree_Type &tree) -> vec3 {
-            const ext::extents_t &ext = tree.bvh_.internal[j];
+            const ext::extents_t &ext = tree.internal_bbox(j);
             vec3 pj = 0.5 * (ext[0] + ext[1]);
 
             const calder::scalar_datum::ptr N_datum =

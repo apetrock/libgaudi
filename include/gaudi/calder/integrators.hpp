@@ -3,11 +3,10 @@
 
 #include "gaudi/asawa/shell/datum_x.hpp"
 #include "gaudi/asawa/shell/shell.hpp"
+#include "gaudi/calder/datums.hpp"
+#include "gaudi/calder/tree_port.hpp"
 #include "gaudi/common.h"
 #include "gaudi/geometry_types.hpp"
-#include "gaudi/arp/arp.h"
-#include "gaudi/arp/hash_tree.hpp"
-#include "gaudi/arp/datums.hpp"
 
 #include "weight_functions.hpp"
 
@@ -23,7 +22,7 @@ namespace gaudi {
 
 namespace calder {
 
-inline std::vector<real> fast_winding(const arp::T3::ptr &face_tree,
+inline std::vector<real> fast_winding(const calder::T3::ptr &face_tree,
                                       const std::vector<vec3> &pov,
                                       real spread = 1.0,
                                       real bh_eps = 0.25) {
@@ -55,7 +54,7 @@ inline std::vector<real> fast_winding(const arp::T3::ptr &face_tree,
     l0 = std::pow(l0, real(0.5)) * spread;
   }
 
-  calder::fast_summation<arp::T3> sum(*face_tree);
+  calder::fast_summation<calder::T3> sum(*face_tree);
   std::vector<vec3> Nc = asawa::shell::compress_to_range<vec3>(face_ids, N);
   sum.bind<vec3>(face_ids, Nc);
 
@@ -66,8 +65,8 @@ inline std::vector<real> fast_winding(const arp::T3::ptr &face_tree,
       pov,
       [l0](const index_t &i, const index_t &j, const vec3 &pi,
            const std::vector<calder::datum::ptr> &data,
-           calder::fast_summation<arp::T3>::Node_Type node_type,
-           const arp::T3 &tree) -> real {
+           calder::fast_summation<calder::T3>::Node_Type node_type,
+           const calder::T3 &tree) -> real {
         (void)i;
         (void)data;
         (void)node_type;
@@ -77,8 +76,8 @@ inline std::vector<real> fast_winding(const arp::T3::ptr &face_tree,
       },
       [l0, &com](const index_t &i, const index_t &j, const vec3 &pi,
                  const std::vector<calder::datum::ptr> &data,
-                 calder::fast_summation<arp::T3>::Node_Type node_type,
-                 const arp::T3 &tree) -> real {
+                 calder::fast_summation<calder::T3>::Node_Type node_type,
+                 const calder::T3 &tree) -> real {
         (void)i;
         (void)node_type;
         (void)tree;
@@ -96,7 +95,7 @@ inline std::vector<real> fast_winding(const arp::T3::ptr &face_tree,
   return u;
 }
 
-std::vector<real> fast_dist(const arp::T3::ptr &face_tree,
+std::vector<real> fast_dist(const calder::T3::ptr &face_tree,
                             const std::vector<vec3> &pov, real spread = 1.0) {
 
   const std::vector<vec3> x = face_tree->verts();
@@ -122,7 +121,7 @@ std::vector<real> fast_dist(const arp::T3::ptr &face_tree,
   l0 = pow(l0, 0.5);
   l0 *= spread;
 
-  calder::fast_summation<arp::T3> sum(*face_tree);
+  calder::fast_summation<calder::T3> sum(*face_tree);
   std::vector<vec3> Nc = asawa::shell::compress_to_range<vec3>(face_ids, N);
   sum.bind<vec3>(face_ids, Nc);
   std::vector<real> min_dists(pov.size(),
@@ -131,8 +130,8 @@ std::vector<real> fast_dist(const arp::T3::ptr &face_tree,
       pov,
       [l0, &min_dists](const index_t &i, const index_t &j, const vec3 &pi,
                        const std::vector<calder::datum::ptr> &data,
-                       calder::fast_summation<arp::T3>::Node_Type node_type,
-                       const arp::T3 &tree) -> real {
+                       calder::fast_summation<calder::T3>::Node_Type node_type,
+                       const calder::T3 &tree) -> real {
         auto simplex = tree.leaf_simplex(j);
         std::array<real, 4> cp = va::closest_point({simplex[0], simplex[1], simplex[2]}, pi);
         min_dists[i] = std::min(min_dists[i], cp[0]);
@@ -140,9 +139,9 @@ std::vector<real> fast_dist(const arp::T3::ptr &face_tree,
       },
       [l0, &min_dists](const index_t &i, const index_t &j, const vec3 &pi,
                        const std::vector<calder::datum::ptr> &data,
-                       calder::fast_summation<arp::T3>::Node_Type node_type,
-                       const arp::T3 &tree) -> real {
-        const ext::extents_t &ext = tree.bvh_.internal[j];
+                       calder::fast_summation<calder::T3>::Node_Type node_type,
+                       const calder::T3 &tree) -> real {
+        const ext::extents_t &ext = tree.internal_bbox(j);
         vec3 pj = 0.5 * (ext[0] + ext[1]);
         vec3 dp = pj - pi;
         real dist = va::norm(dp);
@@ -154,7 +153,7 @@ std::vector<real> fast_dist(const arp::T3::ptr &face_tree,
   return min_dists;
 }
 
-std::vector<vec3> fast_dist_gradient(const arp::T3::ptr &face_tree,
+std::vector<vec3> fast_dist_gradient(const calder::T3::ptr &face_tree,
                                      const std::vector<vec3> &pov,
                                      real spread = 1.0) {
 
@@ -181,7 +180,7 @@ std::vector<vec3> fast_dist_gradient(const arp::T3::ptr &face_tree,
   l0 = pow(l0, 0.5);
   l0 *= spread;
 
-  calder::fast_summation<arp::T3> sum(*face_tree);
+  calder::fast_summation<calder::T3> sum(*face_tree);
   std::vector<vec3> Nc = asawa::shell::compress_to_range<vec3>(face_ids, N);
   sum.bind<vec3>(face_ids, Nc);
   std::vector<real> dists(pov.size(), 999.9);
@@ -192,8 +191,8 @@ std::vector<vec3> fast_dist_gradient(const arp::T3::ptr &face_tree,
       [l0, &W, &normals,
        &dists](const index_t &i, const index_t &j, const vec3 &pi,
                const std::vector<calder::datum::ptr> &data,
-               calder::fast_summation<arp::T3>::Node_Type node_type,
-               const arp::T3 &tree) -> real {
+               calder::fast_summation<calder::T3>::Node_Type node_type,
+               const calder::T3 &tree) -> real {
         auto simplex = tree.leaf_simplex(j);
         std::array<real, 4> cp = va::closest_point({simplex[0], simplex[1], simplex[2]}, pi);
         vec3 pT = cp[1] * simplex[0] + cp[2] * simplex[1] + cp[3] * simplex[2];
@@ -207,9 +206,9 @@ std::vector<vec3> fast_dist_gradient(const arp::T3::ptr &face_tree,
       [l0, &W, &normals,
        &dists](const index_t &i, const index_t &j, const vec3 &pi,
                const std::vector<calder::datum::ptr> &data,
-               calder::fast_summation<arp::T3>::Node_Type node_type,
-               const arp::T3 &tree) -> real {
-        const ext::extents_t &ext = tree.bvh_.internal[j];
+               calder::fast_summation<calder::T3>::Node_Type node_type,
+               const calder::T3 &tree) -> real {
+        const ext::extents_t &ext = tree.internal_bbox(j);
         vec3 pj = 0.5 * (ext[0] + ext[1]);
         vec3 dp = pj - pi;
         real dist = va::norm(dp);
@@ -229,7 +228,7 @@ std::vector<vec3> fast_dist_gradient(const arp::T3::ptr &face_tree,
   return normals;
 }
 
-std::vector<real> fast_view(const arp::T3::ptr &face_tree,
+std::vector<real> fast_view(const calder::T3::ptr &face_tree,
                             const std::vector<vec3> &pov,
                             const std::vector<vec3> N_pov,
                             real spread = 1.0) {
@@ -257,7 +256,7 @@ std::vector<real> fast_view(const arp::T3::ptr &face_tree,
   l0 = pow(l0, 0.5);
   l0 *= spread;
 
-  calder::fast_summation<arp::T3> sum(*face_tree);
+  calder::fast_summation<calder::T3> sum(*face_tree);
   std::vector<vec3> Nc = asawa::shell::compress_to_range<vec3>(face_ids, N);
   sum.bind<vec3>(face_ids, Nc);
   std::vector<real> dists(pov.size(), 0.0);
@@ -265,8 +264,8 @@ std::vector<real> fast_view(const arp::T3::ptr &face_tree,
       pov,
       [l0, &dists, &N_pov](const index_t &i, const index_t &j, const vec3 &pi,
                            const std::vector<calder::datum::ptr> &data,
-                           calder::fast_summation<arp::T3>::Node_Type node_type,
-                           const arp::T3 &tree) -> real {
+                           calder::fast_summation<calder::T3>::Node_Type node_type,
+                           const calder::T3 &tree) -> real {
         auto simplex = tree.leaf_simplex(j);
         std::array<real, 4> cp = va::closest_point({simplex[0], simplex[1], simplex[2]}, pi);
         dists[i] = std::max(dists[i], cp[0]);
@@ -274,13 +273,13 @@ std::vector<real> fast_view(const arp::T3::ptr &face_tree,
       },
       [l0, &dists, &N_pov](const index_t &i, const index_t &j, const vec3 &pi,
                            const std::vector<calder::datum::ptr> &data,
-                           calder::fast_summation<arp::T3>::Node_Type node_type,
-                           const arp::T3 &tree) -> real {
+                           calder::fast_summation<calder::T3>::Node_Type node_type,
+                           const calder::T3 &tree) -> real {
         const calder::vec3_datum::ptr N_datum =
             static_pointer_cast<calder::vec3_datum>(data[0]);
         const vec3 &N = N_datum->node_data()[j];
         const vec3 &Ni = N_pov[i];
-        const ext::extents_t &ext = tree.bvh_.internal[j];
+        const ext::extents_t &ext = tree.internal_bbox(j);
         vec3 pj = 0.5 * (ext[0] + ext[1]);
         vec3 dp = pj - pi;
 
@@ -310,9 +309,9 @@ std::vector<real> fast_winding(asawa::shell::shell &M,
   auto face_ids = M.get_face_range();
   std::vector<index_t> face_ix(face_ids.begin(), face_ids.end());
 
-  arp::T3::ptr face_tree = arp::T3::create(face_vert_ids, x, 24);
+  calder::T3::ptr face_tree = calder::T3::create(face_vert_ids, x, 24);
 
-  calder::fast_summation<arp::T3> sum(*face_tree);
+  calder::fast_summation<calder::T3> sum(*face_tree);
   std::vector<vec3> Nc = asawa::shell::compress_to_range<vec3>(face_ix, wN);
 
   sum.bind<vec3>(face_ix, Nc);
@@ -325,15 +324,15 @@ std::vector<real> fast_winding(asawa::shell::shell &M,
       pov,
       [l0](const index_t &i, const index_t &j, const vec3 &pi,
            const std::vector<calder::datum::ptr> &data,
-           calder::fast_summation<arp::T3>::Node_Type node_type,
-           const arp::T3 &tree) -> real {
+           calder::fast_summation<calder::T3>::Node_Type node_type,
+           const calder::T3 &tree) -> real {
         auto simplex = tree.leaf_simplex(j);
         return 0.25 / M_PI * va::solidAngle(pi, simplex[0], simplex[1], simplex[2]);
       },
       [l0, &com](const index_t &i, const index_t &j, const vec3 &pi,
            const std::vector<calder::datum::ptr> &data,
-           calder::fast_summation<arp::T3>::Node_Type node_type,
-           const arp::T3 &tree) -> real {
+           calder::fast_summation<calder::T3>::Node_Type node_type,
+           const calder::T3 &tree) -> real {
         const calder::vec3_datum::ptr N_datum =
             static_pointer_cast<calder::vec3_datum>(data[0]);
         const vec3 &N = N_datum->node_data()[j];
@@ -365,9 +364,9 @@ std::vector<mat3> fast_frame(asawa::shell::shell &M, const std::vector<vec3> &x,
   std::vector<index_t> edge_map = M.get_edge_map();
   std::vector<index_t> edge_ids = M.get_edge_range_2();
 
-  arp::T2::ptr edge_tree = arp::T2::create(edge_verts, x, 12);
+  calder::T2::ptr edge_tree = calder::T2::create(edge_verts, x, 12);
 
-  calder::fast_summation<arp::T2> sum(*edge_tree);
+  calder::fast_summation<calder::T2> sum(*edge_tree);
   std::vector<vec3> Ec = asawa::shell::compress_to_range<vec3>(edge_ids, wE);
   sum.bind(calder::edge_frame_datum::create(edge_ids, Ec));
   std::vector<real> sums(p_pov.size(), 0.0);
@@ -375,8 +374,8 @@ std::vector<mat3> fast_frame(asawa::shell::shell &M, const std::vector<vec3> &x,
       p_pov,
       [l0, &sums](const index_t &i, const index_t &j, const vec3 &pi,
                   const std::vector<calder::datum::ptr> &data,
-                  calder::fast_summation<arp::T2>::Node_Type node_type,
-                  const arp::T2 &tree) -> mat3 {
+                  calder::fast_summation<calder::T2>::Node_Type node_type,
+                  const calder::T2 &tree) -> mat3 {
         const calder::edge_frame_datum::ptr F_datum =
             static_pointer_cast<calder::edge_frame_datum>(data[0]);
 
@@ -390,13 +389,13 @@ std::vector<mat3> fast_frame(asawa::shell::shell &M, const std::vector<vec3> &x,
       },
       [l0, &sums](const index_t &i, const index_t &j, const vec3 &pi,
                   const std::vector<calder::datum::ptr> &data,
-                  calder::fast_summation<arp::T2>::Node_Type node_type,
-                  const arp::T2 &tree) -> mat3 {
+                  calder::fast_summation<calder::T2>::Node_Type node_type,
+                  const calder::T2 &tree) -> mat3 {
         const calder::edge_frame_datum::ptr F_datum =
             static_pointer_cast<calder::edge_frame_datum>(data[0]);
         const mat3 &E = F_datum->node_data()[j];
 
-        const ext::extents_t &ext = tree.bvh_.internal[j];
+        const ext::extents_t &ext = tree.internal_bbox(j);
         vec3 pj = 0.5 * (ext[0] + ext[1]);
         vec3 dp = pj - pi;
         real kappa = calc_inv_dist(dp, l0, 3.0);

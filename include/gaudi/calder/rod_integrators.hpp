@@ -2,9 +2,8 @@
 #define __ROD_INTEGRATOR__
 
 #include "gaudi/common.h"
-#include "gaudi/arp/arp.h"
-#include "gaudi/arp/edge_cov_tree.hpp"
-#include "gaudi/arp/hash_tree.hpp"
+#include "gaudi/calder/datums.hpp"
+#include "gaudi/calder/tree_port.hpp"
 #include "gaudi/asawa/rod/rod.hpp"
 #include "integrators.hpp"
 #include <memory>
@@ -21,7 +20,7 @@ namespace gaudi
   namespace calder
   {
 
-    using Rod_Tree_Type = arp::T2;
+    using Rod_Tree_Type = calder::T2;
     using Rod_Sum_Type = calder::fast_summation<Rod_Tree_Type>;
 
     using Rod_Bind_Fcn =
@@ -50,7 +49,7 @@ namespace gaudi
       auto rverts = R.get_vert_range();
       std::vector<index_t> edge_ids(rverts.begin(), rverts.end());
 
-      Rod_Tree_Type::ptr edge_tree = arp::T2::create(edge_verts, x, 12);
+      Rod_Tree_Type::ptr edge_tree = Rod_Tree_Type::create(edge_verts, x, 12);
 
       Rod_Sum_Type sum(*edge_tree);
       bind_fcn(edge_ids, sum);
@@ -74,7 +73,7 @@ namespace gaudi
                          Rod_Sum_Type::Node_Type node_type,
                          const Rod_Tree_Type &tree) -> T
           {
-            const ext::extents_t &ext = tree.bvh_.internal[j];
+            const ext::extents_t &ext = tree.internal_bbox(j);
             vec3 pj = 0.5 * (ext[0] + ext[1]);
             return compute_fcn(i, j, pi, pj, data, node_type, tree);
           },
@@ -88,10 +87,10 @@ namespace gaudi
       void bind(const datum::ptr &x) { data.push_back(x); }
     };
 
-    inline arp::edge_cov_tree<2>::ptr build_rod_cov_tree(asawa::rod::rod &R) {
+    inline edge_cov_tree::ptr build_rod_cov_tree(asawa::rod::rod &R) {
       const std::vector<vec3> &x = R.x();
       const std::vector<index_t> edges = R.get_edge_vert_ids();
-      return arp::edge_cov_tree<2>::create(edges, x);
+      return edge_cov_tree::create(edges, x);
     }
 
     inline std::vector<index_t> rod_cov_edge_ids(const asawa::rod::rod &R) {
@@ -118,13 +117,14 @@ namespace gaudi
     // or cone threshold never opens. The tree is not rebuilt.
     template <typename T, class Bind, class Near, class Far>
     std::vector<T>
-    integrate_over_cov_tree(const arp::edge_cov_tree<2> &tree,
+    integrate_over_cov_tree(const edge_cov_tree &tree,
                             const std::vector<index_t> &edge_ids,
                             const std::vector<vec3> &p_pov, Bind &&bind_fcn,
                             Near &&near, Far &&far, real bh_eps = 0.25,
                             int tangent_slot = 1, real cone_eps = -1) {
       std::vector<T> us(p_pov.size(), z::zero<T>());
-      if (tree.internal_nodes_.empty())
+      const cov_tree_view &v = tree.view();
+      if (v.internal_count == 0)
         return us;
 
       cov_rod_sum sum;
@@ -135,8 +135,9 @@ namespace gaudi
           tangent_slot < static_cast<int>(sum.data.size())) {
         auto tangent = std::dynamic_pointer_cast<vec3_datum>(
             sum.data[static_cast<size_t>(tangent_slot)]);
-        if (tangent && tangent->node_data().size() == tree.mu_T_.size())
-          tangent->node_data() = tree.mu_T_;
+        if (tangent && tangent->node_data().size() == v.internal_count) {
+          tangent->node_data().assign(v.mu_T, v.mu_T + v.internal_count);
+        }
       }
 
       const std::vector<datum::ptr> &data = sum.data;
@@ -145,20 +146,17 @@ namespace gaudi
 #pragma omp parallel for
       for (int i = 0; i < static_cast<int>(p_pov.size()); ++i) {
         T acc = z::zero<T>();
-        arp::traverse_cov_opening(
+        traverse_cov_opening(
             tree, static_cast<index_t>(i), p_pov[static_cast<size_t>(i)],
             bh_eps, cone,
             [&](index_t node_id, index_t qi, const vec3 &pi) {
-              acc += far(qi, node_id, pi, tree.mu_c(node_id), data, BRANCH,
-                         tree);
+              acc += far(qi, node_id, pi, v.mu_c[node_id], data, BRANCH, tree);
             },
-            [&](index_t leaf_id, index_t, index_t qi, const vec3 &pi) {
-              const index_t prim = tree.get_index(static_cast<size_t>(leaf_id));
-              const index_t ia = tree.adjacency_[static_cast<size_t>(2 * prim)];
-              const index_t ib =
-                  tree.adjacency_[static_cast<size_t>(2 * prim + 1)];
-              const vec3 &x0 = tree.data_[static_cast<size_t>(ia)];
-              const vec3 &x1 = tree.data_[static_cast<size_t>(ib)];
+            [&](index_t leaf_id, index_t prim, index_t qi, const vec3 &pi) {
+              const index_t ia = v.adjacency[static_cast<size_t>(2 * prim)];
+              const index_t ib = v.adjacency[static_cast<size_t>(2 * prim + 1)];
+              const vec3 &x0 = v.verts[static_cast<size_t>(ia)];
+              const vec3 &x1 = v.verts[static_cast<size_t>(ib)];
               if ((x0 - x1).norm() < real(1e-8))
                 return;
               const vec3 pj = va::project_on_line(x0, x1, pi);
@@ -176,7 +174,7 @@ namespace gaudi
                                           Far &&far, real bh_eps = 0.25,
                                           int tangent_slot = 1,
                                           real cone_eps = -1) {
-      arp::edge_cov_tree<2>::ptr tree = build_rod_cov_tree(R);
+      edge_cov_tree::ptr tree = build_rod_cov_tree(R);
       if (!tree)
         return std::vector<T>(p_pov.size(), z::zero<T>());
       return integrate_over_cov_tree<T>(*tree, rod_cov_edge_ids(R), p_pov,
@@ -608,7 +606,7 @@ namespace gaudi
       auto rverts_cov = R.get_vert_range();
       std::vector<index_t> edge_ids(rverts_cov.begin(), rverts_cov.end());
 
-      Rod_Tree_Type::ptr edge_tree = arp::T2::create(edge_verts, x, 12);
+      Rod_Tree_Type::ptr edge_tree = Rod_Tree_Type::create(edge_verts, x, 12);
 
       calder::fast_summation<Rod_Tree_Type> sum(*edge_tree);
       sum.bind(calder::edge_frame_datum::create(edge_ids, ue));
@@ -651,7 +649,7 @@ namespace gaudi
                 static_pointer_cast<calder::scalar_datum>(data[1]);
             const real &w = R_datum->node_data()[j];
 
-            const ext::extents_t &ext = tree.bvh_.internal[j];
+            const ext::extents_t &ext = tree.internal_bbox(j);
             vec3 pj = 0.5 * (ext[0] + ext[1]);
             pj -= r * Nr[i];
             vec3 dp = pj - pi;
@@ -691,12 +689,12 @@ namespace gaudi
       auto rverts = R.get_vert_range();
       std::vector<index_t> edge_ids(rverts.begin(), rverts.end());
 
-      Rod_Tree_Type::ptr edge_tree = arp::T2::create(edge_verts, x, 12);
+      Rod_Tree_Type::ptr edge_tree = Rod_Tree_Type::create(edge_verts, x, 12);
 
-      const auto &coms = edge_tree->coms_;
-      for (size_t i = 0; i + 1 < coms.size(); i++) {
-        const vec3 &a = std::get<1>(coms[i]);
-        const vec3 &b = std::get<1>(coms[i + 1]);
+      const size_t n_leaves = edge_tree->leaf_count();
+      for (size_t i = 0; i + 1 < n_leaves; i++) {
+        const vec3 a = edge_tree->leaf_com(static_cast<index_t>(i));
+        const vec3 b = edge_tree->leaf_com(static_cast<index_t>(i + 1));
         geometry_logger::line(a, b, morton_color);
       }
 
@@ -711,7 +709,7 @@ namespace gaudi
                         Rod_Sum_Type::Node_Type node_type,
                         const Rod_Sum_Type::Tree &tree) -> real
           {
-            const ext::extents_t &e = tree.bvh_.leaf[j];
+            const ext::extents_t &e = tree.leaf_bbox(j);
             geometry_logger::ext(e[0], e[1], near_color);
             return 0.0;
           },
@@ -720,7 +718,7 @@ namespace gaudi
                        Rod_Sum_Type::Node_Type node_type,
                        const Rod_Sum_Type::Tree &tree) -> real
           {
-            const ext::extents_t &e = tree.bvh_.internal[j];
+            const ext::extents_t &e = tree.internal_bbox(j);
             geometry_logger::ext(e[0], e[1], far_color);
             return 0.0;
           },

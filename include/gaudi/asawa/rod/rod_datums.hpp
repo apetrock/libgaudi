@@ -46,6 +46,31 @@ struct vec3_catmull_datum : public vec3_datum {
   // Collapse: inherit midpoint mix from vec3_datum / datum_t.
 };
 
+/// Piecewise-constant per-component vec3 attribute (e.g. loop colors):
+/// splits copy from c0; collapses leave surviving corner c1 untouched.
+struct vec3_const_datum : public vec3_datum {
+  using ptr = std::shared_ptr<vec3_const_datum>;
+  static ptr create(prim_type type, const std::vector<vec3> &data) {
+    return std::make_shared<vec3_const_datum>(type, data);
+  }
+  using vec3_datum::vec3_datum;
+
+  void rod_split(rod & /*R*/, index_t /*c_prev*/, index_t c0, index_t c1,
+                 index_t /*c_next*/, index_t c_new) override {
+    ensure_index(c_new);
+    if (c0 >= 0 && static_cast<size_t>(c0) < __data.size()) {
+      __data[c_new] = __data[c0];
+    } else if (c1 >= 0 && static_cast<size_t>(c1) < __data.size()) {
+      __data[c_new] = __data[c1];
+    }
+  }
+
+  void rod_collapse(rod & /*R*/, index_t /*c_prev*/, index_t /*c0*/,
+                    index_t /*c1*/, index_t /*c_next*/) override {
+    // Surviving corner c1 already holds the component's constant value.
+  }
+};
+
 /// Material / angular frames: slerp.
 struct quat_slerp_datum : public quat_datum {
   using ptr = std::shared_ptr<quat_slerp_datum>;

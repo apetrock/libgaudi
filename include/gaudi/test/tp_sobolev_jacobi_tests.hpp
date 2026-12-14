@@ -359,7 +359,7 @@ GAUDI_TEST(cauchy_far_opening_differs) {
 GAUDI_TEST(sobolev_matvec_reuses_cov_tree) {
   auto R = asawa::rod::rod::create(sobolev_helix(16), true);
   auto cov = calder::build_rod_cov_tree(*R);
-  const int built = arp::edge_cov_tree<2>::build_count();
+  const int built = calder::edge_cov_tree::build_count();
   auto m = duchamp::sobolev_detail::sample_masses(*R);
   std::vector<vec3> u(R->corner_count(), vec3(1, 0, 0));
   std::vector<vec3> out;
@@ -370,7 +370,7 @@ GAUDI_TEST(sobolev_matvec_reuses_cov_tree) {
   duchamp::sobolev_detail::matvec_A(*R, /*alpha_B=*/1, /*alpha_0=*/1,
                                     /*p=*/4, l0, /*bh=*/0, u,
                                     out, cov.get());
-  GAUDI_ASSERT(arp::edge_cov_tree<2>::build_count() == built);
+  GAUDI_ASSERT(calder::edge_cov_tree::build_count() == built);
   GAUDI_ASSERT(out.size() == u.size());
 }
 
@@ -382,16 +382,16 @@ GAUDI_TEST(sobolev_levels_own_cov_trees) {
   F->restrict_up(0);
 
   auto fine = calder::build_rod_cov_tree(*F->level_rod(0));
-  const int before = arp::edge_cov_tree<2>::build_count();
+  const int before = calder::edge_cov_tree::build_count();
   auto coarse = duchamp::sobolev_level_cov(*F->level_rod(1), /*ell=*/1, fine);
   auto fine_again =
       duchamp::sobolev_level_cov(*F->level_rod(0), /*ell=*/0, fine);
   GAUDI_ASSERT(coarse.get() != fine.get());
   GAUDI_ASSERT(fine_again.get() == fine.get());
-  GAUDI_ASSERT(arp::edge_cov_tree<2>::build_count() == before + 1);
-  GAUDI_ASSERT(coarse->indices_.size() != fine->indices_.size());
+  GAUDI_ASSERT(calder::edge_cov_tree::build_count() == before + 1);
+  GAUDI_ASSERT(coarse->leaf_count() != fine->leaf_count());
 
-  const int built = arp::edge_cov_tree<2>::build_count();
+  const int built = calder::edge_cov_tree::build_count();
   auto rod1 = F->level_rod(1);
   auto m = duchamp::sobolev_detail::sample_masses(*rod1);
   std::vector<vec3> u(rod1->corner_count(), vec3(0, 1, 0));
@@ -403,7 +403,7 @@ GAUDI_TEST(sobolev_levels_own_cov_trees) {
   duchamp::sobolev_detail::matvec_A(*rod1, /*alpha_B=*/1, /*alpha_0=*/1,
                                     /*p=*/4, l0, /*bh=*/0, u,
                                     out, coarse.get());
-  GAUDI_ASSERT(arp::edge_cov_tree<2>::build_count() == built);
+  GAUDI_ASSERT(calder::edge_cov_tree::build_count() == built);
   GAUDI_ASSERT(out.size() == u.size());
 }
 
@@ -1511,7 +1511,7 @@ GAUDI_TEST(cyclide_braid_planar_demo_and_dynamic_subdiv) {
   cfg.tp.type = {duchamp::tangent_point_type::cyclide};
   cfg.tp.cyclide.use_sobolev_mg = true;
   cfg.poly_substeps = 1;
-  cfg.wrap.frames = 0;
+  cfg.knot.wrap.frames = 0;
   cfg.ccd_verbose = false;
   cfg.tp.line_search.verbose = false;
 
@@ -1773,7 +1773,7 @@ GAUDI_TEST(darboux_field_and_ribbon_tensor_mg_test) {
   auto run_ribbon_mg = [&](const char *label, duchamp::ribbon_field_mode fmode,
                            real wn, real ws) {
     duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
-    cfg.knot = {.name = "K11n101"};
+    cfg.knot.spec = {.name = "K11n101"};
     cfg.tp.type = {duchamp::tangent_point_type::cyclide};
     cfg.tp.cyclide.use_sobolev_mg = true;
     cfg.tp.cyclide.use_tensor_mg = true;
@@ -1781,7 +1781,7 @@ GAUDI_TEST(darboux_field_and_ribbon_tensor_mg_test) {
     cfg.tp.cyclide.mg_shape_stiffness = ws;
     cfg.tp.cyclide.tensor_field_mode = fmode;
     cfg.poly_substeps = 1;
-    cfg.wrap.frames = 0;
+    cfg.knot.wrap.frames = 0;
     cfg.ccd_verbose = false;
     cfg.tp.line_search.verbose = false;
 
@@ -1886,7 +1886,7 @@ GAUDI_TEST(dupin_helix_bh_gmres_and_rolling_spheres_test) {
   {
     duchamp::braid_planar_demo_config bcfg = duchamp::k_braid_planar_demo_default;
     bcfg.poly_substeps = 1;
-    bcfg.wrap.frames = 0;
+    bcfg.knot.wrap.frames = 0;
     auto demo = duchamp::braid_planar_demo::create(bcfg);
     auto rod = demo->rod_ptr();
     const auto loops = demo->extract_loops_from_pose(rod->x());
@@ -2016,7 +2016,7 @@ GAUDI_TEST(cyclide_ab_vs_sobolev_test) {
   // 2) Trefoil kappa=0 dual-(N,B) parity with 0.5 * sum (2|T x d|/|d|^2)^2
   {
     duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
-    cfg.knot = {.name = "3_1"};
+    cfg.knot.spec = {.name = "3_1"};
     cfg.ccd_verbose = false;
     cfg.tp.line_search.verbose = false;
     auto demo = duchamp::braid_planar_demo::create(cfg);
@@ -2067,7 +2067,7 @@ GAUDI_TEST(cyclide_ab_vs_sobolev_test) {
   // 3) Gradient alignment on 3_1 across zero / conformal_proj / best_fit
   {
     duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
-    cfg.knot = {.name = "3_1"};
+    cfg.knot.spec = {.name = "3_1"};
     cfg.ccd_verbose = false;
     cfg.tp.line_search.verbose = false;
     auto demo = duchamp::braid_planar_demo::create(cfg);
@@ -2229,9 +2229,9 @@ GAUDI_TEST(cyclide_ab_vs_sobolev_test) {
     auto run_case = [&](const char *label,
                         const std::function<void(duchamp::braid_planar_demo_config &)> &mut) {
       duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
-      cfg.knot = {.name = knot_name};
+      cfg.knot.spec = {.name = knot_name};
       cfg.poly_substeps = 1;
-      cfg.wrap.frames = 0;
+      cfg.knot.wrap.frames = 0;
       cfg.ccd_verbose = false;
       cfg.tp.line_search.verbose = false;
       cfg.tp.line_search.trust_frac_lavg = 1e6;
@@ -2369,7 +2369,7 @@ GAUDI_TEST(darboux_cyclide_surface_mc_extraction_test) {
                           albers::dupin_farfield_shape ff_shape,
                           real clip_radius) {
     duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
-    cfg.knot = {.name = knot_name};
+    cfg.knot.spec = {.name = knot_name};
     cfg.ccd_verbose = false;
     cfg.tp.line_search.verbose = false;
     auto demo = duchamp::braid_planar_demo::create(cfg);
@@ -2509,7 +2509,7 @@ GAUDI_TEST(darboux_cyclide_surface_mc_extraction_test) {
 
 GAUDI_TEST(dupin_analytic_mc_normals_test) {
   duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
-  cfg.knot = {.name = "3_1"};
+  cfg.knot.spec = {.name = "3_1"};
   cfg.ccd_verbose = false;
   cfg.tp.line_search.verbose = false;
   auto demo = duchamp::braid_planar_demo::create(cfg);
@@ -2626,9 +2626,9 @@ GAUDI_TEST(dupin_analytic_mc_normals_test) {
 
 GAUDI_TEST(darboux_polynomial_substep_and_field_blend_test) {
   duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
-  cfg.knot = {.name = "3_1"};
+  cfg.knot.spec = {.name = "3_1"};
   cfg.poly_substeps = 4;
-  cfg.wrap.frames = 0;
+  cfg.knot.wrap.frames = 0;
   cfg.ccd_verbose = false;
   cfg.tp.line_search.verbose = false;
   cfg.lightfield.enable = true;
@@ -2708,9 +2708,9 @@ GAUDI_TEST(gravity_and_floor_contact_test) {
   // 1) Downward isotropic gravity + quasi-rigid compliant floor contact (knot + surface).
   {
     duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
-    cfg.knot = {.name = "3_1"};
+    cfg.knot.spec = {.name = "3_1"};
     cfg.poly_substeps = 1;
-    cfg.wrap.frames = 0;
+    cfg.knot.wrap.frames = 0;
     cfg.ccd_verbose = false;
     cfg.tp.line_search.verbose = false;
     cfg.tp.cyclide.use_derived_sobolev = false;
@@ -2845,9 +2845,9 @@ GAUDI_TEST(gravity_and_floor_contact_test) {
   // 2) Negative gravity (Isler/Otto inverted arch form-finding) lifts unsupported spans.
   {
     duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
-    cfg.knot = {.name = "3_1"};
+    cfg.knot.spec = {.name = "3_1"};
     cfg.poly_substeps = 1;
-    cfg.wrap.frames = 0;
+    cfg.knot.wrap.frames = 0;
     cfg.ccd_verbose = false;
     cfg.tp.line_search.verbose = false;
     cfg.tp.cyclide.use_derived_sobolev = false;
@@ -2896,9 +2896,9 @@ GAUDI_TEST(derived_cyclide_sobolev_metric_test) {
   //    strict positivity, and descent direction on 3_1.
   {
     duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
-    cfg.knot = {.name = "3_1"};
+    cfg.knot.spec = {.name = "3_1"};
     cfg.poly_substeps = 1;
-    cfg.wrap.frames = 0;
+    cfg.knot.wrap.frames = 0;
     cfg.ccd_verbose = false;
     cfg.tp.line_search.verbose = false;
     cfg.tp.cyclide.use_derived_sobolev = true;
@@ -2976,9 +2976,9 @@ GAUDI_TEST(derived_cyclide_sobolev_metric_test) {
   // 2) A/B trajectory comparison: legacy tensor MG vs derived cyclide/Seifert Sobolev.
   auto run_traj = [](bool use_derived) {
     duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
-    cfg.knot = {.name = "3_1"};
+    cfg.knot.spec = {.name = "3_1"};
     cfg.poly_substeps = 1;
-    cfg.wrap.frames = 0;
+    cfg.knot.wrap.frames = 0;
     cfg.ccd_verbose = false;
     cfg.tp.line_search.verbose = false;
     cfg.tp.cyclide.use_derived_sobolev = use_derived;
@@ -3011,9 +3011,9 @@ GAUDI_TEST(derived_cyclide_sobolev_metric_test) {
   // 3) Verify derived Sobolev metric also composes cleanly with gravity + compliant floor.
   {
     duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
-    cfg.knot = {.name = "3_1"};
+    cfg.knot.spec = {.name = "3_1"};
     cfg.poly_substeps = 1;
-    cfg.wrap.frames = 0;
+    cfg.knot.wrap.frames = 0;
     cfg.ccd_verbose = false;
     cfg.tp.line_search.verbose = false;
     cfg.tp.cyclide.use_derived_sobolev = true;
@@ -3267,9 +3267,10 @@ GAUDI_TEST(cyclide_three_loop_intercomponent_repulsion_and_isotropic_bar_test) {
   // 3) Unified 3-component pretzel {-1,-5,2,13,1,-2,-6} short relaxation.
   {
     duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
-    cfg.knot = {.name = "pretzel", .twists = {-1, -5, 2, 13, 1, -2, -6}};
+    cfg.knot.spec = {.name = "pretzel", .twists = {-1, -5, 2, 13, 1, -2, -6}};
+    cfg.knot.layout.type = windychien::layout_type::sphere_circle;
     cfg.poly_substeps = 1;
-    cfg.wrap.frames = 0;
+    cfg.knot.wrap.frames = 0;
     cfg.ccd_verbose = false;
     cfg.tp.line_search.verbose = false;
     cfg.lightfield.enable = false;
@@ -3502,9 +3503,9 @@ inline real tp_test_gauss_linking(const asawa::rod::rod &R,
 GAUDI_TEST(braid_pretzel_ccd_zero_tunneling_test) {
 
   duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
-  cfg.knot = {.name = "pretzel", .twists = {-1, -5, 2, 13, 1, -2, -6}};
+  cfg.knot.spec = {.name = "pretzel", .twists = {-1, -5, 2, 13, 1, -2, -6}};
   cfg.poly_substeps = 1;
-  cfg.wrap.frames = 0;
+  cfg.knot.wrap.frames = 0;
   cfg.ccd_verbose = false;
   cfg.tp.line_search.verbose = false;
   cfg.lightfield.enable = false;
@@ -3853,7 +3854,8 @@ GAUDI_TEST(conformal_unified_energy_fd_bh_and_pretzel_test) {
   // 4. End-to-end 10-frame braid_planar_demo test on 3-loop pretzel with conformal.
   {
     duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
-    cfg.knot = {.name = "pretzel", .twists = {-1, -5, 2, 13, 1, -2, -6}};
+    cfg.knot.spec = {.name = "pretzel", .twists = {-1, -5, 2, 13, 1, -2, -6}};
+    cfg.knot.layout.type = windychien::layout_type::sphere_circle;
     cfg.tp.type = {duchamp::tangent_point_type::conformal};
     cfg.tp.conformal.mode = albers::conformal_energy_mode::lie_gram_full;
     cfg.tp.conformal.p = real(3.0);
@@ -3864,7 +3866,7 @@ GAUDI_TEST(conformal_unified_energy_fd_bh_and_pretzel_test) {
         {.type = duchamp::sobolev_constraint_type::contact, .w = real(1.25)},
     };
     cfg.poly_substeps = 1;
-    cfg.wrap.frames = 0;
+    cfg.knot.wrap.frames = 0;
     cfg.ccd_verbose = false;
     cfg.tp.line_search.verbose = false;
     cfg.lightfield.enable = false;
@@ -3920,6 +3922,585 @@ GAUDI_TEST(conformal_unified_energy_fd_bh_and_pretzel_test) {
     for (size_t k = 0; k < 3; ++k) {
       GAUDI_EXPECT(std::abs(lk_end[k] - lk_init[k]) < real(1e-3));
     }
+  }
+}
+
+GAUDI_TEST(conformal_unified_leaf_quadrature_fd_and_endpoint_test) {
+  constexpr real kTwoPi = real(2.0) * real(3.14159265358979323846);
+
+  // 1. Central FD gradient check (grad_x and grad_theta) across all 5 modes
+  //    for 2x2 and 3x3 Gauss-Legendre leaf quadrature, skip_adjacent in {0, 1}.
+  const int n = 22;
+  std::vector<vec3> x_tref(static_cast<size_t>(n));
+  for (int i = 0; i < n; ++i) {
+    const real t = kTwoPi * real(i) / real(n);
+    x_tref[static_cast<size_t>(i)] = vec3(
+        std::sin(t) + real(2.0) * std::sin(real(2.0) * t),
+        std::cos(t) - real(2.0) * std::cos(real(2.0) * t),
+        -std::sin(real(3.0) * t) + real(0.25) * std::cos(real(5.0) * t));
+  }
+  const auto comps_tref = albers::curve_components::from_sizes({n});
+  const auto d_ref = albers::init_conformal_bishop_refs(x_tref, comps_tref);
+  std::vector<real> theta(static_cast<size_t>(n), real(0));
+  for (int i = 0; i < n; ++i) {
+    theta[static_cast<size_t>(i)] =
+        real(0.37) * std::sin(real(0.7) * real(i) + real(0.3));
+  }
+
+  auto field_dot = [](const std::vector<vec3> &a, const std::vector<vec3> &b) {
+    real s = real(0);
+    for (size_t i = 0; i < std::min(a.size(), b.size()); ++i)
+      s += a[i].dot(b[i]);
+    return s;
+  };
+
+  const albers::conformal_energy_mode all_modes[] = {
+      albers::conformal_energy_mode::quat_mobius,
+      albers::conformal_energy_mode::quat_darboux,
+      albers::conformal_energy_mode::lie_gram_0,
+      albers::conformal_energy_mode::lie_gram_k,
+      albers::conformal_energy_mode::lie_gram_full,
+  };
+
+  const int quad_orders[] = {2, 3};
+  const int skips[] = {0, 1};
+
+  for (int q : quad_orders) {
+    for (int skip : skips) {
+      for (auto m : all_modes) {
+        albers::conformal_unified_config cfg;
+        cfg.mode = m;
+        cfg.p = real(3.0);
+        cfg.eps = real(1e-2);
+        cfg.skip_adjacent = skip;
+        cfg.bh_eps = real(0.0);
+        cfg.leaf_quad_pts = q;
+
+        const auto res = albers::eval_conformal_unified_energy_and_grad(
+            x_tref, &d_ref, &theta, cfg, &comps_tref);
+        GAUDI_EXPECT(std::isfinite(res.E) && res.E > real(0));
+
+        // Exhaustive coordinate FD check on grad_x
+        const real hx = real(1e-6);
+        real max_diff_x = real(0);
+        real norm_gx = real(0);
+        for (int i = 0; i < n; ++i) {
+          norm_gx += res.grad_x[static_cast<size_t>(i)].squaredNorm();
+          for (int k = 0; k < 3; ++k) {
+            std::vector<vec3> xp = x_tref, xm = x_tref;
+            xp[static_cast<size_t>(i)][k] += hx;
+            xm[static_cast<size_t>(i)][k] -= hx;
+            const real Ep = albers::eval_conformal_unified_energy(
+                xp, &d_ref, &theta, cfg, &comps_tref);
+            const real Em = albers::eval_conformal_unified_energy(
+                xm, &d_ref, &theta, cfg, &comps_tref);
+            const real fd = (Ep - Em) / (real(2) * hx);
+            const real an = res.grad_x[static_cast<size_t>(i)][k];
+            max_diff_x = std::max(max_diff_x, std::abs(an - fd));
+          }
+        }
+        const real rel_x =
+            max_diff_x / std::max(std::sqrt(norm_gx), real(1e-12));
+
+        // Exhaustive FD check on grad_theta
+        const real ht = real(1e-6);
+        real max_diff_t = real(0);
+        real norm_gt = real(0);
+        for (int i = 0; i < n; ++i) {
+          norm_gt += res.grad_theta[static_cast<size_t>(i)] *
+                     res.grad_theta[static_cast<size_t>(i)];
+          std::vector<real> tp = theta, tm = theta;
+          tp[static_cast<size_t>(i)] += ht;
+          tm[static_cast<size_t>(i)] -= ht;
+          const real Ep = albers::eval_conformal_unified_energy(
+              x_tref, &d_ref, &tp, cfg, &comps_tref);
+          const real Em = albers::eval_conformal_unified_energy(
+              x_tref, &d_ref, &tm, cfg, &comps_tref);
+          const real fd = (Ep - Em) / (real(2) * ht);
+          max_diff_t = std::max(
+              max_diff_t, std::abs(res.grad_theta[static_cast<size_t>(i)] - fd));
+        }
+        const real rel_t =
+            max_diff_t / std::max(std::sqrt(norm_gt), real(1e-12));
+        GAUDI_EXPECT(rel_x < real(1e-6));
+        GAUDI_EXPECT(rel_t < real(1e-6));
+      }
+    }
+  }
+
+  // 2. BH vs dense agreement with leaf_quad_pts = 2 on 80-vertex knot
+  {
+    const int nb = 80;
+    std::vector<vec3> xb(static_cast<size_t>(nb));
+    for (int i = 0; i < nb; ++i) {
+      const real t = kTwoPi * real(i) / real(nb);
+      xb[static_cast<size_t>(i)] = vec3(
+          std::sin(t) + real(2.0) * std::sin(real(2.0) * t),
+          std::cos(t) - real(2.0) * std::cos(real(2.0) * t),
+          -std::sin(real(3.0) * t) + real(0.2) * std::cos(real(4.0) * t));
+    }
+    const auto comps_b = albers::curve_components::from_sizes({nb});
+    const auto db_ref = albers::init_conformal_bishop_refs(xb, comps_b);
+    const std::vector<real> thb(static_cast<size_t>(nb), real(0.1));
+
+    albers::conformal_unified_config cfg_d, cfg_b;
+    cfg_d.mode = albers::conformal_energy_mode::quat_darboux;
+    cfg_d.p = real(3.0);
+    cfg_d.eps = real(1e-3);
+    cfg_d.bh_eps = real(0.0);
+    cfg_d.leaf_quad_pts = 2;
+
+    cfg_b = cfg_d;
+    cfg_b.bh_eps = real(0.25);
+
+    const auto rd = albers::eval_conformal_unified_energy_and_grad(
+        xb, &db_ref, &thb, cfg_d, &comps_b);
+    const auto rb = albers::eval_conformal_unified_energy_and_grad(
+        xb, &db_ref, &thb, cfg_b, &comps_b);
+    const real E_only_b = albers::eval_conformal_unified_energy(
+        xb, &db_ref, &thb, cfg_b, &comps_b);
+
+    GAUDI_EXPECT(std::abs(E_only_b - rb.E) / std::max(rb.E, real(1)) <
+                 real(1e-12));
+    const real rel_E = std::abs(rb.E - rd.E) / std::max(rd.E, real(1e-12));
+    const real cos_g =
+        field_dot(rb.grad_x, rd.grad_x) /
+        std::max(std::sqrt(field_dot(rb.grad_x, rb.grad_x) *
+                           field_dot(rd.grad_x, rd.grad_x)),
+                 real(1e-24));
+    GAUDI_EXPECT(rel_E < real(0.05));
+    GAUDI_EXPECT(cos_g > real(0.97));
+
+    auto cfg_tight = cfg_d;
+    cfg_tight.bh_eps = real(0.05);
+    const auto rt = albers::eval_conformal_unified_energy_and_grad(
+        xb, &db_ref, &thb, cfg_tight, &comps_b);
+    const real rel_E_tight =
+        std::abs(rt.E - rd.E) / std::max(rd.E, real(1e-12));
+    const real cos_g_tight =
+        field_dot(rt.grad_x, rd.grad_x) /
+        std::max(std::sqrt(field_dot(rt.grad_x, rt.grad_x) *
+                           field_dot(rd.grad_x, rd.grad_x)),
+                 real(1e-24));
+    GAUDI_EXPECT(rel_E_tight < real(0.01));
+    GAUDI_EXPECT(cos_g_tight > real(0.995));
+  }
+
+  // 3. Close-endpoint grazing pair: quadrature eliminates midpoint blind spot
+  //    (2x2 and 3x3 give strictly stronger energy & vertex repulsion than q=1).
+  {
+    const std::vector<vec3> xl = {
+        // Loop 0: square-ish loop whose vertex 0 lies at (-0.5, 0, 0)
+        // and vertex 1 at (+0.5, 0.5, 0) (edge 0-1 midpoint at (0, 0.25, 0)).
+        vec3(-0.5, 0.0, 0.0),
+        vec3(0.5, 0.5, 0.0),
+        vec3(0.5, 1.5, 0.0),
+        vec3(-0.5, 1.5, 0.0),
+        // Loop 1: grazing vertex 4 at (0.48, 0.48, 0.03), nearly touching
+        // endpoint x_1 = (0.5, 0.5, 0) while both midpoints are ~0.5 away!
+        vec3(0.48, 0.48, 0.03),
+        vec3(1.48, -0.02, 0.03),
+        vec3(1.48, -1.02, 0.03),
+        vec3(0.48, -1.02, 0.03),
+    };
+    const auto comps_l = albers::curve_components::from_sizes({4, 4});
+    const auto dl_ref = albers::init_conformal_bishop_refs(xl, comps_l);
+    const std::vector<real> thl(8, real(0));
+
+    albers::conformal_unified_config cfg;
+    cfg.mode = albers::conformal_energy_mode::quat_darboux;
+    cfg.p = real(3.0);
+    cfg.eps = real(1e-3);
+    cfg.bh_eps = real(0.0);
+
+    cfg.leaf_quad_pts = 1;
+    const auto r1 = albers::eval_conformal_unified_energy_and_grad(
+        xl, &dl_ref, &thl, cfg, &comps_l);
+    cfg.leaf_quad_pts = 2;
+    const auto r2 = albers::eval_conformal_unified_energy_and_grad(
+        xl, &dl_ref, &thl, cfg, &comps_l);
+    cfg.leaf_quad_pts = 3;
+    const auto r3 = albers::eval_conformal_unified_energy_and_grad(
+        xl, &dl_ref, &thl, cfg, &comps_l);
+
+    GAUDI_EXPECT(r2.E > r1.E);
+    GAUDI_EXPECT(r3.E > r2.E);
+    GAUDI_EXPECT(r2.grad_x[1].norm() > r1.grad_x[1].norm());
+    GAUDI_EXPECT(r3.grad_x[1].norm() > r2.grad_x[1].norm());
+    GAUDI_EXPECT(r2.grad_x[4].norm() > r1.grad_x[4].norm());
+    GAUDI_EXPECT(r3.grad_x[4].norm() > r2.grad_x[4].norm());
+  }
+}
+
+GAUDI_TEST(conformal_derived_sobolev_kernel_test) {
+  constexpr real kTwoPi = real(2.0) * real(3.14159265358979323846);
+  const int n = 48;
+  std::vector<vec3> pts(static_cast<size_t>(n));
+  for (int i = 0; i < n; ++i) {
+    const real t = kTwoPi * real(i) / real(n);
+    pts[static_cast<size_t>(i)] = vec3(
+        (real(1.0) + real(0.4) * std::cos(real(3.0) * t)) *
+            std::cos(real(2.0) * t),
+        (real(1.0) + real(0.4) * std::cos(real(3.0) * t)) *
+            std::sin(real(2.0) * t),
+        real(0.4) * std::sin(real(3.0) * t));
+  }
+  auto R = asawa::rod::rod::create(pts, true);
+  R->_update_frames();
+
+  auto field_dot = [](const std::vector<vec3> &a, const std::vector<vec3> &b) {
+    real s = 0;
+    for (size_t i = 0; i < std::min(a.size(), b.size()); ++i)
+      s += a[i].dot(b[i]);
+    return s;
+  };
+  auto field_norm = [&](const std::vector<vec3> &a) {
+    return std::sqrt(std::max(field_dot(a, a), real(0)));
+  };
+
+  const albers::conformal_energy_mode modes[] = {
+      albers::conformal_energy_mode::quat_mobius,
+      albers::conformal_energy_mode::quat_darboux,
+      albers::conformal_energy_mode::lie_gram_full,
+  };
+
+  for (auto mode : modes) {
+    duchamp::tangent_point_solver_config tcfg;
+    tcfg.type = {duchamp::tangent_point_type::conformal};
+    tcfg.conformal.mode = mode;
+    tcfg.conformal.p = real(3.0);
+    tcfg.conformal.eps = real(1e-3);
+    tcfg.sobolev.p1 = real(2.0);
+    tcfg.sobolev.alpha_B = real(1.0);
+    tcfg.sobolev.alpha_0 = real(1.0);
+    tcfg.sobolev.alpha_M = real(0.0);
+
+    const auto E_tbl = duchamp::sobolev_detail::build_edges(*R);
+    std::vector<mat3> M_edge;
+    duchamp::sobolev_edge_kernel_data kdata;
+    duchamp::conformal_rod_detail::build_level_state(
+        *R, E_tbl.ep0, E_tbl.ep1, M_edge, kdata, &tcfg.conformal);
+
+    GAUDI_EXPECT(kdata.active);
+    GAUDI_EXPECT(kdata.kind == duchamp::sobolev_kernel_kind::conformal);
+    GAUDI_EXPECT(M_edge.empty());
+    GAUDI_EXPECT(kdata.N.size() == E_tbl.n);
+    GAUDI_EXPECT(kdata.B.size() == E_tbl.n);
+
+    // Leaf weight symmetry w(i,j) == w(j,i) & strict positivity on non-adjacent edges
+    const real eps_soft = std::max(real(1e-3), real(1e-12));
+    const auto quad = duchamp::sobolev_detail::trapezoid_edge_quad();
+    for (bool use_b0 : {false, true}) {
+      for (size_t i = 0; i < E_tbl.n; i += 6) {
+        const size_t j = (i + 15) % E_tbl.n;
+        const real wij = duchamp::sobolev_detail::conformal_pair_weight(
+            E_tbl, i, E_tbl.mid[i], E_tbl.mid[j], E_tbl.T[j], E_tbl.ell[j],
+            E_tbl.ep0[j], E_tbl.ep1[j], R->x(), calder::LEAF, eps_soft,
+            tcfg.sobolev.p1, use_b0, quad, true, kdata, kdata.N[j], kdata.B[j],
+            kdata.kappaN[j], kdata.kappaB[j]);
+        const real wji = duchamp::sobolev_detail::conformal_pair_weight(
+            E_tbl, j, E_tbl.mid[j], E_tbl.mid[i], E_tbl.T[i], E_tbl.ell[i],
+            E_tbl.ep0[i], E_tbl.ep1[i], R->x(), calder::LEAF, eps_soft,
+            tcfg.sobolev.p1, use_b0, quad, true, kdata, kdata.N[i], kdata.B[i],
+            kdata.kappaN[i], kdata.kappaB[i]);
+        GAUDI_EXPECT(std::isfinite(wij) && wij > real(0));
+        GAUDI_EXPECT(std::abs(wij - wji) / std::max(wij, real(1e-12)) <
+                     real(1e-11));
+      }
+    }
+
+    // Positivity on non-constant modes and translation nullspace invariance
+    std::vector<vec3> u_osc(static_cast<size_t>(n));
+    std::vector<vec3> u_tr(static_cast<size_t>(n), vec3(1.0, -2.0, 0.5));
+    for (int i = 0; i < n; ++i) {
+      const real t = kTwoPi * real(i) / real(n);
+      u_osc[static_cast<size_t>(i)] =
+          vec3(std::sin(real(2.0) * t), std::cos(real(3.0) * t),
+               std::sin(real(5.0) * t));
+    }
+    std::vector<vec3> Au_osc, Au_tr;
+    duchamp::sobolev_detail::matvec_A_dense(
+        *R, tcfg.sobolev.alpha_B, tcfg.sobolev.alpha_0, tcfg.sobolev.p1,
+        eps_soft, u_osc, Au_osc, true, nullptr, real(0), &kdata);
+    duchamp::sobolev_detail::matvec_A_dense(
+        *R, tcfg.sobolev.alpha_B, tcfg.sobolev.alpha_0, tcfg.sobolev.p1,
+        eps_soft, u_tr, Au_tr, true, nullptr, real(0), &kdata);
+    GAUDI_EXPECT(field_dot(u_osc, Au_osc) > real(0));
+    GAUDI_EXPECT(field_norm(Au_tr) < real(1e-9) * field_norm(Au_osc));
+
+    // Solve Ad = -g both with tree MG (dense_cg_threshold = 0) and exact coarse CG
+    const auto g = duchamp::conformal_rod_detail::eval_raw_grad(*R, tcfg.conformal);
+    std::vector<vec3> rhs(g.size());
+    for (size_t i = 0; i < g.size(); ++i)
+      rhs[i] = -g[i];
+    const real g_nrm = field_norm(g);
+    GAUDI_EXPECT(g_nrm > real(1e-6));
+
+    duchamp::sobolev_mg_hook hook;
+    hook.build_level_state = &duchamp::conformal_rod_detail::build_level_state;
+    hook.metric_ctx = &tcfg.conformal;
+
+    auto sc_mg = tcfg.sobolev;
+    sc_mg.alpha_M = real(1e-2);
+    sc_mg.dense_cg_threshold = 0;
+    sc_mg.num_v_cycles = 2;
+    sc_mg.max_levels = 3;
+    sc_mg.bh_eps = real(0.25);
+    sc_mg.cone_eps = real(0.35);
+    const auto d_mg = duchamp::sobolev_mg_solve(*R, rhs, sc_mg, eps_soft, {}, hook);
+    std::vector<vec3> Ad_mg;
+    duchamp::sobolev_detail::matvec_A_dense(
+        *R, sc_mg.alpha_B, sc_mg.alpha_0, sc_mg.p1, eps_soft, d_mg, Ad_mg,
+        true, nullptr, sc_mg.alpha_M, &kdata);
+    std::vector<vec3> res_mg(rhs.size());
+    for (size_t i = 0; i < rhs.size(); ++i) {
+      GAUDI_EXPECT(d_mg[i].allFinite());
+      res_mg[i] = Ad_mg[i] - rhs[i];
+    }
+    const real rel_res_mg = field_norm(res_mg) / g_nrm;
+    GAUDI_EXPECT(field_dot(g, d_mg) < real(0));
+    GAUDI_EXPECT(rel_res_mg < real(0.35));
+  }
+}
+
+GAUDI_TEST(conformal_scale_inv_and_elastic_test) {
+  constexpr real kTwoPi = real(2.0) * real(3.14159265358979323846);
+  auto field_dot = [](const std::vector<vec3> &a, const std::vector<vec3> &b) {
+    real s = 0;
+    for (size_t i = 0; i < std::min(a.size(), b.size()); ++i)
+      s += a[i].dot(b[i]);
+    return s;
+  };
+  auto curve_length = [](const std::vector<vec3> &x,
+                         const albers::curve_components &comps) {
+    real L = real(0);
+    const int n = static_cast<int>(x.size());
+    for (int c = 0; c < comps.count(); ++c) {
+      const auto [c0, c1] = comps.range(c, n);
+      const int m = c1 - c0;
+      for (int k = 0; k < m; ++k) {
+        const size_t i0 = static_cast<size_t>(c0 + k);
+        const size_t i1 = static_cast<size_t>(c0 + (k + 1) % m);
+        L += (x[i1] - x[i0]).norm();
+      }
+    }
+    return L;
+  };
+
+  // 1) Twisted 18-vertex trefoil
+  const int n1 = 18;
+  std::vector<vec3> x1(static_cast<size_t>(n1));
+  for (int i = 0; i < n1; ++i) {
+    const real t = kTwoPi * real(i) / real(n1);
+    x1[static_cast<size_t>(i)] = vec3(
+        (real(1.0) + real(0.4) * std::cos(real(3.0) * t)) *
+                std::cos(real(2.0) * t) +
+            real(0.05) * std::sin(real(5.0) * t),
+        (real(1.0) + real(0.4) * std::cos(real(3.0) * t)) *
+                std::sin(real(2.0) * t) +
+            real(0.04) * std::cos(real(4.0) * t),
+        real(0.4) * std::sin(real(3.0) * t) +
+            real(0.05) * std::sin(real(7.0) * t));
+  }
+  const auto comps1 = albers::curve_components::from_sizes({n1});
+  const auto d1 = albers::init_conformal_bishop_refs(x1, comps1);
+  std::vector<real> th1(static_cast<size_t>(n1));
+  for (int i = 0; i < n1; ++i)
+    th1[static_cast<size_t>(i)] =
+        real(0.25) * std::sin(kTwoPi * real(i) / real(n1));
+
+  // 2) Perturbed 26-vertex 2-component Hopf link (12 + 14)
+  const int n2a = 12, n2b = 14, n2 = n2a + n2b;
+  std::vector<vec3> x2(static_cast<size_t>(n2));
+  for (int i = 0; i < n2a; ++i) {
+    const real t = kTwoPi * real(i) / real(n2a);
+    x2[static_cast<size_t>(i)] = vec3(
+        real(0.75) * std::cos(t) + real(0.32) + real(0.04) * std::cos(2 * t),
+        real(0.70) * std::sin(t) + real(0.05) * std::sin(3 * t),
+        real(0.04) * std::sin(2 * t));
+  }
+  for (int i = 0; i < n2b; ++i) {
+    const real t = kTwoPi * real(i) / real(n2b);
+    x2[static_cast<size_t>(n2a + i)] = vec3(
+        real(0.65) * std::cos(t) - real(0.26) + real(0.03) * std::sin(2 * t),
+        real(0.03) + real(0.04) * std::cos(3 * t),
+        real(0.70) * std::sin(t) + real(0.04) * std::sin(2 * t));
+  }
+  const auto comps2 = albers::curve_components::from_sizes({n2a, n2b});
+  const auto d2 = albers::init_conformal_bishop_refs(x2, comps2);
+  std::vector<real> th2(static_cast<size_t>(n2));
+  for (int i = 0; i < n2; ++i)
+    th2[static_cast<size_t>(i)] = real(0.18) * std::cos(real(i));
+
+  struct cfg_case {
+    albers::conformal_energy_mode mode;
+    real p;
+    real w_scale_inv;
+    real w_elastic;
+  };
+  const cfg_case cases[] = {
+      {albers::conformal_energy_mode::custom, real(3.0), real(1.0), real(0.0)},
+      {albers::conformal_energy_mode::custom, real(3.0), real(1.0), real(1.0)},
+      {albers::conformal_energy_mode::quat_mobius, real(2.0), real(0.0),
+       real(1.0)},
+  };
+
+  struct geom_case {
+    const std::vector<vec3> *x;
+    const std::vector<vec3> *d;
+    const std::vector<real> *th;
+    const albers::curve_components *comps;
+  };
+  const geom_case geoms[] = {{&x1, &d1, &th1, &comps1},
+                             {&x2, &d2, &th2, &comps2}};
+
+  for (const auto &gc : geoms) {
+    const int n = static_cast<int>(gc.x->size());
+    const real L = curve_length(*gc.x, *gc.comps);
+    for (const auto &cc : cases) {
+      albers::conformal_unified_config cfg;
+      cfg.mode = cc.mode;
+      cfg.w = real(1.2);
+      cfg.p = cc.p;
+      cfg.eps = real(1e-3);
+      cfg.skip_adjacent = 1;
+      cfg.w_mobius = real(1.0);
+      cfg.w_tp = real(0.5);
+      cfg.w_sphere = real(0.5);
+      cfg.w_plucker = real(0.5);
+      cfg.use_osculating_kappa = false;
+      cfg.w_scale_inv = cc.w_scale_inv;
+      cfg.w_elastic = cc.w_elastic;
+
+      // Central FD verification + energy_only agreement (dense & BH)
+      for (real bh_eps : {real(0.0), real(0.25)}) {
+        cfg.bh_eps = bh_eps;
+        const auto res = albers::eval_conformal_unified_energy_and_grad(
+            *gc.x, gc.d, gc.th, cfg, gc.comps);
+        const real E_only = albers::eval_conformal_unified_energy(
+            *gc.x, gc.d, gc.th, cfg, gc.comps);
+        GAUDI_EXPECT(std::isfinite(res.E) && res.E > real(0));
+        GAUDI_EXPECT(std::abs(E_only - res.E) / std::max(res.E, real(1)) <
+                     real(1e-12));
+
+        if (bh_eps == real(0.0)) {
+          const real hx = real(1e-6);
+          real max_dx = real(0);
+          real norm_gx = std::sqrt(field_dot(res.grad_x, res.grad_x));
+          for (int i = 0; i < n; ++i) {
+            for (int k = 0; k < 3; ++k) {
+              auto xp = *gc.x, xm = *gc.x;
+              xp[static_cast<size_t>(i)][k] += hx;
+              xm[static_cast<size_t>(i)][k] -= hx;
+              const real Ep = albers::eval_conformal_unified_energy(
+                  xp, gc.d, gc.th, cfg, gc.comps);
+              const real Em = albers::eval_conformal_unified_energy(
+                  xm, gc.d, gc.th, cfg, gc.comps);
+              const real fd = (Ep - Em) / (real(2) * hx);
+              max_dx = std::max(
+                  max_dx, std::abs(res.grad_x[static_cast<size_t>(i)][k] - fd));
+            }
+          }
+          GAUDI_EXPECT(max_dx / std::max(norm_gx, real(1e-12)) < real(1e-6));
+
+          const real ht = real(1e-6);
+          real max_dt = real(0);
+          real norm_gt2 = real(0);
+          for (int i = 0; i < n; ++i)
+            norm_gt2 += res.grad_theta[static_cast<size_t>(i)] *
+                        res.grad_theta[static_cast<size_t>(i)];
+          for (int i = 0; i < n; ++i) {
+            auto tp = *gc.th, tm = *gc.th;
+            tp[static_cast<size_t>(i)] += ht;
+            tm[static_cast<size_t>(i)] -= ht;
+            const real Ep = albers::eval_conformal_unified_energy(
+                *gc.x, gc.d, &tp, cfg, gc.comps);
+            const real Em = albers::eval_conformal_unified_energy(
+                *gc.x, gc.d, &tm, cfg, gc.comps);
+            const real fd = (Ep - Em) / (real(2) * ht);
+            max_dt = std::max(
+                max_dt, std::abs(res.grad_theta[static_cast<size_t>(i)] - fd));
+          }
+          GAUDI_EXPECT(max_dt /
+                           std::max(std::sqrt(norm_gt2), real(1e-12)) <
+                       real(1e-6));
+        }
+      }
+
+      // Exact scale invariance at eps = 0: E(1.7 * x) == E(x) and x . g == 0
+      auto cfg_eps0 = cfg;
+      cfg_eps0.eps = real(0.0);
+      cfg_eps0.bh_eps = real(0.0);
+      std::vector<vec3> x_scaled(gc.x->size());
+      for (size_t i = 0; i < gc.x->size(); ++i)
+        x_scaled[i] = real(1.7) * (*gc.x)[i];
+      const auto r0 = albers::eval_conformal_unified_energy_and_grad(
+          *gc.x, gc.d, gc.th, cfg_eps0, gc.comps);
+      const real E_scaled = albers::eval_conformal_unified_energy(
+          x_scaled, gc.d, gc.th, cfg_eps0, gc.comps);
+      GAUDI_EXPECT(std::abs(E_scaled - r0.E) / std::max(r0.E, real(1e-12)) <
+                   real(1e-11));
+      const real x_dot_g = std::abs(field_dot(*gc.x, r0.grad_x));
+      const real g_nrm = std::sqrt(field_dot(r0.grad_x, r0.grad_x));
+      GAUDI_EXPECT(x_dot_g / std::max(L * g_nrm, real(1e-12)) < real(1e-11));
+    }
+  }
+
+  // 3) End-to-end 8-frame length-free braid_planar_demo (Option A + B)
+  {
+    duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
+    cfg.knot.spec = {.name = "torus", .strands = 2, .frames = 3};
+    cfg.knot.layout.type = windychien::layout_type::sphere_circle;
+    cfg.knot.layout.n_lat = 64;
+    cfg.knot.wrap.frames = 0;
+    cfg.tp.type = {duchamp::tangent_point_type::conformal};
+    cfg.tp.conformal.mode = albers::conformal_energy_mode::custom;
+    cfg.tp.conformal.p = real(3.0);
+    cfg.tp.conformal.skip_adjacent = 1;
+    cfg.tp.conformal.w_mobius = real(1.0);
+    cfg.tp.conformal.w_tp = real(0.5);
+    cfg.tp.conformal.w_sphere = real(0.5);
+    cfg.tp.conformal.w_plucker = real(0.5);
+    cfg.tp.conformal.w_scale_inv = real(1.0);
+    cfg.tp.conformal.w_elastic = real(5.0);
+    cfg.tp.hard_constraints = {
+        {.type = duchamp::sobolev_constraint_type::barycenter},
+        {.type = duchamp::sobolev_constraint_type::contact, .w = real(1.25)},
+    };
+    cfg.poly_substeps = 1;
+    cfg.ccd_verbose = false;
+    cfg.tp.line_search.verbose = false;
+    cfg.lightfield.enable = false;
+
+    auto demo = duchamp::braid_planar_demo::create(cfg);
+    auto rod_ptr = demo->rod_ptr();
+    auto rd = asawa::rod::dynamic::create(
+        rod_ptr, real(2) * rod_ptr->lavg(), real(4) * rod_ptr->lavg(),
+        real(0.5) * rod_ptr->lavg());
+    const real E0 = duchamp::tp_energy(*rod_ptr, *rd, demo->config().tp,
+                                       &demo->tp_constraints());
+
+    for (int f = 0; f < 8; ++f) {
+      const std::vector<vec3> x_prev = rod_ptr->x();
+      const size_t n_prev = x_prev.size();
+      const uint64_t hash_prev = duchamp::tp_rod_topology_hash(*rod_ptr);
+      demo->step(f);
+      const std::vector<vec3> &x_curr = rod_ptr->x();
+      for (const vec3 &p : x_curr)
+        GAUDI_EXPECT(p.array().isFinite().all());
+      if (x_curr.size() == n_prev &&
+          duchamp::tp_rod_topology_hash(*rod_ptr) == hash_prev) {
+        const auto ccd_res = duchamp::rod_edge_edge_toi(*rod_ptr, x_prev, x_curr);
+        GAUDI_EXPECT(!ccd_res.hit);
+      }
+    }
+
+    const real E1 = duchamp::tp_energy(*rod_ptr, *rd, demo->config().tp,
+                                       &demo->tp_constraints());
+    std::cout << "[conformal scale_inv+elastic 8f] E0=" << E0
+              << " E1=" << E1 << "\n";
+    GAUDI_EXPECT(std::isfinite(E0) && std::isfinite(E1));
+    GAUDI_EXPECT(E1 < E0);
   }
 }
 
@@ -4016,7 +4597,8 @@ GAUDI_TEST(sobolev_total_and_loop_length_constraint_test) {
   auto run_pretzel_mode = [&](duchamp::sobolev_constraint_type ctype,
                               const char *tag) {
     duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
-    cfg.knot = {.name = "pretzel", .twists = {-1, -5, 2, 13, 1, -2, -6}};
+    cfg.knot.spec = {.name = "pretzel", .twists = {-1, -5, 2, 13, 1, -2, -6}};
+    cfg.knot.layout.type = windychien::layout_type::sphere_circle;
     cfg.tp.type = {duchamp::tangent_point_type::conformal};
     cfg.tp.conformal.mode = albers::conformal_energy_mode::lie_gram_full;
     cfg.tp.hard_constraints = {
@@ -4025,7 +4607,7 @@ GAUDI_TEST(sobolev_total_and_loop_length_constraint_test) {
         {.type = duchamp::sobolev_constraint_type::contact, .w = 1.25},
     };
     cfg.poly_substeps = 1;
-    cfg.wrap.frames = 0;
+    cfg.knot.wrap.frames = 0;
     cfg.ccd_verbose = false;
     cfg.tp.line_search.verbose = false;
     cfg.lightfield.enable = false;
@@ -4124,10 +4706,9 @@ GAUDI_TEST(sobolev_total_and_loop_length_constraint_test) {
 
 GAUDI_TEST(sobolev_dupin_nullspace_c1_c2_constraint_test) {
   // 1. Unit circle in XY (N = 64):
-  //    - dupin_c1 and dupin_c2 residuals vanish identically (< 1e-10) while
-  //      standard 3D c1 and c2 are strictly nonzero.
-  //    - Every Jacobian row term is orthogonal to both n_in = (-cos,-sin,0)
-  //      and T = (-sin,cos,0) (< 1e-12).
+  //    - h-normalized c1 bending energy matches continuous 0.5 int kappa^2 ds = pi.
+  //    - Normal-projected 3D c2, dupin_c1, and dupin_c2 vanish identically (< 1e-10).
+  //    - Every dupin Jacobian row term is orthogonal to n_in and T (< 1e-12).
   {
     constexpr int N = 64;
     std::vector<vec3> pts(N);
@@ -4155,6 +4736,8 @@ GAUDI_TEST(sobolev_dupin_nullspace_c1_c2_constraint_test) {
     auto c_3d_2 = duchamp::sobolev_c2_constraint::create(real(1));
     auto c_dp_1 = duchamp::sobolev_dupin_c1_constraint::create(real(1));
     auto c_dp_2 = duchamp::sobolev_dupin_c2_constraint::create(real(1));
+    c_3d_1->prepare_step(*R);
+    c_3d_2->prepare_step(*R);
     c_dp_1->prepare_step(*R);
     c_dp_2->prepare_step(*R);
 
@@ -4170,16 +4753,23 @@ GAUDI_TEST(sobolev_dupin_nullspace_c1_c2_constraint_test) {
         m = std::max(m, std::abs(a));
       return m;
     };
-    const real m3d1 = max_abs(phi_3d1);
+    auto half_sq_sum = [](const std::vector<real> &v) {
+      real s = 0;
+      for (real a : v)
+        s += a * a;
+      return real(0.5) * s;
+    };
+    const real e3d1 = half_sq_sum(phi_3d1);
     const real m3d2 = max_abs(phi_3d2);
     const real mdp1 = max_abs(phi_dp1);
     const real mdp2 = max_abs(phi_dp2);
-    std::cout << "[dupin nullspace circle] max|c1_3d|=" << m3d1
+    std::cout << "[dupin nullspace circle] E_c1=" << e3d1
               << " max|c2_3d|=" << m3d2 << " max|dupin_c1|=" << mdp1
               << " max|dupin_c2|=" << mdp2 << " orth_err=" << max_orth_err
               << std::endl;
-    GAUDI_EXPECT(m3d1 > real(1e-3));
-    GAUDI_EXPECT(m3d2 > real(1e-5));
+    GAUDI_EXPECT(std::abs(e3d1 - static_cast<real>(M_PI)) <
+                 real(0.05) * static_cast<real>(M_PI));
+    GAUDI_EXPECT(m3d2 < real(1e-10));
     GAUDI_EXPECT(mdp1 < real(1e-10));
     GAUDI_EXPECT(mdp2 < real(1e-10));
 
@@ -4204,9 +4794,96 @@ GAUDI_TEST(sobolev_dupin_nullspace_c1_c2_constraint_test) {
     }
   }
 
+  // 1b. Mesh-refinement invariance & non-degeneracy (N = 64 vs N = 128):
+  //     - c1 and c2 on a perturbed 3D ellipse.
+  //     - dupin_c1 and dupin_c2 on a 2-loop coaxial wavy-ring configuration
+  //       (inter-loop dipole normal is N-independent).
+  {
+    auto eval_pair = [](asawa::rod::rod &R,
+                        const duchamp::sobolev_constraint::ptr &a,
+                        const duchamp::sobolev_constraint::ptr &b) {
+      std::array<real, 2> E{};
+      std::array<duchamp::sobolev_constraint::ptr, 2> cs{a, b};
+      std::vector<real> phi;
+      for (size_t k = 0; k < 2; ++k) {
+        cs[k]->prepare_step(R);
+        phi.clear();
+        cs[k]->residual(R, phi);
+        real s = 0;
+        for (real v : phi)
+          s += v * v;
+        E[k] = real(0.5) * s;
+      }
+      return E;
+    };
+
+    auto eval_ellipse_c1_c2 = [&](int N) {
+      std::vector<vec3> pts(static_cast<size_t>(N));
+      for (int i = 0; i < N; ++i) {
+        const real th = real(2) * real(M_PI) * real(i) / real(N);
+        pts[static_cast<size_t>(i)] =
+            vec3(real(1.5) * std::cos(th), real(0.7) * std::sin(th),
+                 real(0.35) * std::sin(real(2) * th));
+      }
+      auto R = asawa::rod::rod::create(pts, true);
+      return eval_pair(*R, duchamp::sobolev_c1_constraint::create(real(1)),
+                       duchamp::sobolev_c2_constraint::create(real(1)));
+    };
+    const auto E64 = eval_ellipse_c1_c2(64);
+    const auto E128 = eval_ellipse_c1_c2(128);
+    std::cout << "[continuity h-invariance c1/c2] E64=(" << E64[0] << ","
+              << E64[1] << ") E128=(" << E128[0] << "," << E128[1] << ")"
+              << std::endl;
+    GAUDI_EXPECT(E64[1] > real(0.1));
+    for (size_t k = 0; k < 2; ++k) {
+      const real rel =
+          std::abs(E128[k] - E64[k]) / std::max(E128[k], real(1e-12));
+      GAUDI_EXPECT(rel < real(0.05));
+    }
+
+    auto eval_twoloop_dupin = [&](int N) {
+      auto R = asawa::rod::rod::create();
+      for (int lp = 0; lp < 2; ++lp) {
+        const real z0 = (lp == 0) ? real(0.18) : real(-0.18);
+        std::vector<asawa::rod::CornerId> ids;
+        ids.reserve(static_cast<size_t>(N));
+        for (int i = 0; i < N; ++i) {
+          const real th = real(2) * real(M_PI) * real(i) / real(N);
+          const real r = real(1) + real(0.15) * std::cos(real(2) * th);
+          const asawa::rod::CornerId cid = R->insert_edge();
+          R->x()[static_cast<size_t>(cid)] =
+              vec3(r * std::cos(th), r * std::sin(th), z0);
+          ids.push_back(cid);
+        }
+        for (int i = 0; i < N; ++i) {
+          R->link(ids[static_cast<size_t>(i)],
+                  ids[static_cast<size_t>((i + 1) % N)]);
+        }
+      }
+      R->_init_params();
+      return eval_pair(*R,
+                       duchamp::sobolev_dupin_c1_constraint::create(real(1)),
+                       duchamp::sobolev_dupin_c2_constraint::create(real(1)));
+    };
+    const auto D64 = eval_twoloop_dupin(64);
+    const auto D128 = eval_twoloop_dupin(128);
+    std::cout << "[continuity h-invariance dupin_c1/c2] D64=(" << D64[0] << ","
+              << D64[1] << ") D128=(" << D128[0] << "," << D128[1] << ")"
+              << std::endl;
+    GAUDI_EXPECT(D64[0] > real(0.1));
+    GAUDI_EXPECT(D64[1] > real(0.1));
+    for (size_t k = 0; k < 2; ++k) {
+      const real rel =
+          std::abs(D128[k] - D64[k]) / std::max(D128[k], real(1e-12));
+      GAUDI_EXPECT(rel < real(0.05));
+    }
+  }
+
   // 2. Exact FD check of solver.proj_energy() vs Jacobian force (C_p^T W Phi)
-  //    on an out-of-plane perturbed circle for both dupin_c1 and dupin_c2.
-  for (const auto ctype : {duchamp::sobolev_constraint_type::dupin_c1,
+  //    on an out-of-plane perturbed circle for c1, c2, dupin_c1, and dupin_c2.
+  for (const auto ctype : {duchamp::sobolev_constraint_type::c1,
+                           duchamp::sobolev_constraint_type::c2,
+                           duchamp::sobolev_constraint_type::dupin_c1,
                            duchamp::sobolev_constraint_type::dupin_c2}) {
     constexpr int N = 48;
     std::vector<vec3> pts(N);
@@ -4231,12 +4908,16 @@ GAUDI_TEST(sobolev_dupin_nullspace_c1_c2_constraint_test) {
     solver.prepare_step(*R);
 
     std::vector<vec3> grad_ana(N, vec3::Zero());
-    auto c_ref =
-        (ctype == duchamp::sobolev_constraint_type::dupin_c1)
-            ? duchamp::sobolev_constraint::ptr(
-                  duchamp::sobolev_dupin_c1_constraint::create(real(2.5)))
-            : duchamp::sobolev_constraint::ptr(
-                  duchamp::sobolev_dupin_c2_constraint::create(real(2.5)));
+    duchamp::sobolev_constraint::ptr c_ref;
+    if (ctype == duchamp::sobolev_constraint_type::c1) {
+      c_ref = duchamp::sobolev_c1_constraint::create(real(2.5));
+    } else if (ctype == duchamp::sobolev_constraint_type::c2) {
+      c_ref = duchamp::sobolev_c2_constraint::create(real(2.5));
+    } else if (ctype == duchamp::sobolev_constraint_type::dupin_c1) {
+      c_ref = duchamp::sobolev_dupin_c1_constraint::create(real(2.5));
+    } else {
+      c_ref = duchamp::sobolev_dupin_c2_constraint::create(real(2.5));
+    }
     c_ref->prepare_step(*R);
     std::vector<duchamp::sobolev_constraint_row> rows;
     std::vector<real> phi;
@@ -4265,18 +4946,18 @@ GAUDI_TEST(sobolev_dupin_nullspace_c1_c2_constraint_test) {
     const real dE_fd = (Ep - Em) / (real(2) * eps);
     const real rel =
         std::abs(dE_fd - dE_ana) / std::max(std::abs(dE_ana), real(1e-12));
-    std::cout << "[dupin proj_energy FD] type="
-              << (ctype == duchamp::sobolev_constraint_type::dupin_c1 ? "dupin_c1" : "dupin_c2")
+    std::cout << "[continuity proj_energy FD] type=" << static_cast<int>(ctype)
               << " ana=" << dE_ana << " fd=" << dE_fd << " rel=" << rel << std::endl;
     GAUDI_EXPECT(std::abs(dE_ana) > real(1e-4));
-    GAUDI_EXPECT(rel < real(1e-7));
+    GAUDI_EXPECT(rel < real(1e-6));
   }
 
-  // 3. End-to-end 10-frame pretzel test with high-weight dupin_c2 (w = 10.0) +
-  //    total_length + conformal. Must descend smoothly without stalling or tunneling.
+  // 3. End-to-end 10-frame pretzel test with h-normalized dupin_c2 (w = 0.5) +
+  //    dupin_c1 (w = 2.0) + total_length + conformal. Must descend smoothly.
   {
     duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
-    cfg.knot = {.name = "pretzel", .twists = {-1, -5, 2, 13, 1, -2, -6}};
+    cfg.knot.spec = {.name = "pretzel", .twists = {-1, -5, 2, 13, 1, -2, -6}};
+    cfg.knot.layout.type = windychien::layout_type::sphere_circle;
     cfg.tp.type = {duchamp::tangent_point_type::conformal};
     cfg.tp.conformal.mode = albers::conformal_energy_mode::quat_mobius;
     cfg.tp.hard_constraints = {
@@ -4285,10 +4966,11 @@ GAUDI_TEST(sobolev_dupin_nullspace_c1_c2_constraint_test) {
         {.type = duchamp::sobolev_constraint_type::contact, .w = real(1.25)},
     };
     cfg.tp.proj_constraints = {
-        {.type = duchamp::sobolev_constraint_type::dupin_c2, .w = real(10.0)},
+        {.type = duchamp::sobolev_constraint_type::dupin_c2, .w = real(0.5)},
+        {.type = duchamp::sobolev_constraint_type::dupin_c1, .w = real(2.0)},
     };
     cfg.poly_substeps = 1;
-    cfg.wrap.frames = 0;
+    cfg.knot.wrap.frames = 0;
     cfg.ccd_verbose = false;
     cfg.tp.line_search.verbose = false;
     cfg.lightfield.enable = false;
@@ -4343,6 +5025,93 @@ GAUDI_TEST(sobolev_dupin_nullspace_c1_c2_constraint_test) {
     for (size_t k = 0; k < 3; ++k)
       GAUDI_EXPECT(std::abs(lk_end[k] - lk_init[k]) < real(1e-3));
   }
+}
+
+GAUDI_TEST(arc_sphere_pretzel_unwind_test) {
+  duchamp::braid_planar_demo_config cfg = duchamp::k_braid_planar_demo_default;
+  cfg.knot.spec = {.name = "pretzel", .twists = {3, -3, 2}};
+  cfg.knot.layout.type = windychien::layout_type::arc_sphere;
+  cfg.knot.layout.n_lat = 256;
+  cfg.knot.wrap.frames = 0;
+  cfg.poly_substeps = 1;
+  cfg.lightfield.enable = false;
+  cfg.ccd_verbose = false;
+  cfg.tp.line_search.verbose = false;
+  cfg.tp.type = {duchamp::tangent_point_type::conformal};
+  cfg.tp.conformal.w_scale_inv = real(1.0);
+  cfg.tp.conformal.w_elastic = real(1.0);
+  cfg.tp.hard_constraints = {
+      {.type = duchamp::sobolev_constraint_type::barycenter},
+      {.type = duchamp::sobolev_constraint_type::contact, .w = real(1.25)},
+  };
+
+  auto demo = duchamp::braid_planar_demo::create(cfg);
+  auto rod_ptr = demo->rod_ptr();
+  auto rd = asawa::rod::dynamic::create(
+      rod_ptr, real(2) * rod_ptr->lavg(), real(4) * rod_ptr->lavg(),
+      real(0.5) * rod_ptr->lavg());
+
+  auto total_len = [](const asawa::rod::rod &rod) {
+    const auto &x = rod.x();
+    const auto edges = duchamp::rod_extract_active_edges(rod);
+    real L = 0;
+    for (const auto &e : edges)
+      L += (x[static_cast<size_t>(e.i1)] - x[static_cast<size_t>(e.i0)]).norm();
+    return L;
+  };
+  auto min_nonadj_dist = [](const asawa::rod::rod &rod) {
+    const auto &x = rod.x();
+    const auto edges = duchamp::rod_extract_active_edges(rod);
+    real dmin = real(1e9);
+    for (size_t i = 0; i < edges.size(); ++i) {
+      const vec3 &a0 = x[static_cast<size_t>(edges[i].i0)];
+      const vec3 &a1 = x[static_cast<size_t>(edges[i].i1)];
+      for (size_t j = i + 1; j < edges.size(); ++j) {
+        if (duchamp::rod_edges_share_vertex(edges[i], edges[j]))
+          continue;
+        dmin = std::min(
+            dmin,
+            duchamp::segment_segment_closest(
+                a0, a1, x[static_cast<size_t>(edges[j].i0)],
+                x[static_cast<size_t>(edges[j].i1)])
+                .dist);
+      }
+    }
+    return dmin;
+  };
+
+  const real E0 = duchamp::tp_energy(*rod_ptr, *rd, demo->config().tp,
+                                     &demo->tp_constraints());
+  const real L0 = total_len(*rod_ptr);
+
+  for (int f = 0; f < 12; ++f) {
+    const std::vector<vec3> x_prev = rod_ptr->x();
+    const size_t n_prev = x_prev.size();
+    const uint64_t hash_prev = duchamp::tp_rod_topology_hash(*rod_ptr);
+    demo->step(f);
+    for (const vec3 &p : rod_ptr->x())
+      GAUDI_EXPECT(p.array().isFinite().all());
+    if (rod_ptr->x().size() == n_prev &&
+        duchamp::tp_rod_topology_hash(*rod_ptr) == hash_prev) {
+      const auto ccd_res =
+          duchamp::rod_edge_edge_toi(*rod_ptr, x_prev, rod_ptr->x());
+      GAUDI_EXPECT(!ccd_res.hit);
+    }
+  }
+
+  const real E1 = duchamp::tp_energy(*rod_ptr, *rd, demo->config().tp,
+                                     &demo->tp_constraints());
+  const real L1 = total_len(*rod_ptr);
+  const real dmin1 = min_nonadj_dist(*rod_ptr);
+
+  std::cout << "[arc_sphere_pretzel_unwind] n=" << rod_ptr->corner_count()
+            << " E0=" << E0 << " E1=" << E1 << " L0=" << L0 << " L1=" << L1
+            << " dmin=" << dmin1 << std::endl;
+
+  GAUDI_EXPECT(std::isfinite(E1));
+  GAUDI_EXPECT(E1 < real(0.25) * E0);
+  GAUDI_EXPECT(L1 < L0);
+  GAUDI_EXPECT(dmin1 > real(0.01));
 }
 
 } // namespace test

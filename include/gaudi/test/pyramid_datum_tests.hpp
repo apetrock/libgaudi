@@ -2,7 +2,8 @@
 #define __GAUDI_PYRAMID_DATUM_TESTS_HPP__
 
 #include "gaudi/arp/hash_tree.hpp"
-#include "gaudi/arp/datums.hpp"
+#include "gaudi/arp/tree_view.hpp"
+#include "gaudi/calder/datums.hpp"
 #include "gaudi/common.h"
 #include "gaudi/test/test.hpp"
 #include <cmath>
@@ -146,7 +147,7 @@ GAUDI_TEST(pyramid_extents_datum_matches_make_bvh) {
   std::iota(identity_adj.begin(), identity_adj.end(), 0);
 
   calder::extents_datum ext_datum(identity_adj, fix.centers);
-  ext_datum.do_pyramid(
+  ext_datum.pyramid(
       arp::tree_view(fix.indices, fix.internal_nodes, fix.leaf_nodes));
 
   GAUDI_ASSERT(ext_datum.node_data().size() == bvh_result.internal.size());

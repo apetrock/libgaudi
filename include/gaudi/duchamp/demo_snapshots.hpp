@@ -50,11 +50,12 @@ inline mesh_snapshot make_shell_mesh_snapshot(asawa::shell::shell &mesh,
   return snapshot;
 }
 
-inline mesh_snapshot make_rod_mesh_snapshot(const asawa::rod::rod &rod,
-                                            const std::vector<vec3> &x,
-                                            const std::vector<quat> &u,
-                                            const vec3 &color,
-                                            int section_count = 32) {
+namespace snapshot_detail {
+
+inline mesh_snapshot make_rod_mesh_snapshot_impl(
+    const asawa::rod::rod &rod, const std::vector<vec3> &x,
+    const std::vector<quat> &u, const std::vector<vec3> *corner_colors,
+    const vec3 &fallback_color, int section_count) {
   mesh_snapshot snapshot;
   if (rod.corner_count() == 0 || section_count < 3) {
     return snapshot;
@@ -71,12 +72,19 @@ inline mesh_snapshot make_rod_mesh_snapshot(const asawa::rod::rod &rod,
 
   snapshot.positions.reserve(static_cast<size_t>(rod.corner_count()) *
                              static_cast<size_t>(Nc));
+  snapshot.colors.reserve(static_cast<size_t>(rod.corner_count()) *
+                          static_cast<size_t>(Nc));
   for (int i = 0; i < static_cast<int>(rod.corner_count()); ++i) {
     const vec3 center = i < static_cast<int>(x.size()) ? x[i] : vec3::Zero();
     const quat frame = i < static_cast<int>(u.size()) ? u[i] : quat::Identity();
     const matX section_world = frame.toRotationMatrix() * section;
+    const vec3 col =
+        (corner_colors && static_cast<size_t>(i) < corner_colors->size())
+            ? (*corner_colors)[static_cast<size_t>(i)]
+            : fallback_color;
     for (int j = 0; j < Nc; ++j) {
       snapshot.positions.push_back(center + section_world.col(j));
+      snapshot.colors.push_back(col);
     }
   }
 
@@ -104,14 +112,42 @@ inline mesh_snapshot make_rod_mesh_snapshot(const asawa::rod::rod &rod,
     }
   }
 
-  snapshot.colors.assign(snapshot.positions.size(), color);
   return snapshot;
+}
+
+} // namespace snapshot_detail
+
+inline mesh_snapshot make_rod_mesh_snapshot(const asawa::rod::rod &rod,
+                                            const std::vector<vec3> &x,
+                                            const std::vector<quat> &u,
+                                            const vec3 &color,
+                                            int section_count = 32) {
+  return snapshot_detail::make_rod_mesh_snapshot_impl(rod, x, u, nullptr, color,
+                                                      section_count);
+}
+
+inline mesh_snapshot make_rod_mesh_snapshot(const asawa::rod::rod &rod,
+                                            const std::vector<vec3> &x,
+                                            const std::vector<quat> &u,
+                                            const std::vector<vec3> &corner_colors,
+                                            const vec3 &fallback_color,
+                                            int section_count = 32) {
+  return snapshot_detail::make_rod_mesh_snapshot_impl(
+      rod, x, u, &corner_colors, fallback_color, section_count);
 }
 
 inline mesh_snapshot make_rod_mesh_snapshot(const asawa::rod::rod &rod,
                                             const vec3 &color,
                                             int section_count = 32) {
   return make_rod_mesh_snapshot(rod, rod.x(), rod.u(), color, section_count);
+}
+
+inline mesh_snapshot make_rod_mesh_snapshot(const asawa::rod::rod &rod,
+                                            const std::vector<vec3> &corner_colors,
+                                            const vec3 &fallback_color,
+                                            int section_count = 32) {
+  return make_rod_mesh_snapshot(rod, rod.x(), rod.u(), corner_colors,
+                                fallback_color, section_count);
 }
 
 inline rod_snapshot make_rod_snapshot(const asawa::rod::rod &rod,

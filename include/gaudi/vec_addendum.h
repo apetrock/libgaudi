@@ -129,16 +129,28 @@ namespace va
                       const VEC3<T> &p3, T t /* between 0 and 1 */,
                       T alpha = .5f /* between 0 and 1 */)
   {
+    const T eps = T(1e-12);
     T tension = 0.0;
-    T t0 = 0.0f;
     T t01 = pow((p1 - p0).norm(), alpha);
     T t12 = pow((p2 - p1).norm(), alpha);
     T t23 = pow((p3 - p2).norm(), alpha);
+    if (!(t12 > eps))
+    {
+      return mix(t, p1, p2);
+    }
 
-    VEC3<T> m1 = (1.0f - tension) *
-                 (p2 - p1 + t12 * ((p1 - p0) / t01 - (p2 - p0) / (t01 + t12)));
-    VEC3<T> m2 = (1.0f - tension) *
-                 (p2 - p1 + t12 * ((p3 - p2) / t23 - (p3 - p1) / (t12 + t23)));
+    VEC3<T> m1 = (T(1.0) - tension) * (p2 - p1);
+    if (t01 > eps)
+    {
+      m1 = (T(1.0) - tension) *
+           (p2 - p1 + t12 * ((p1 - p0) / t01 - (p2 - p0) / (t01 + t12)));
+    }
+    VEC3<T> m2 = (T(1.0) - tension) * (p2 - p1);
+    if (t23 > eps)
+    {
+      m2 = (T(1.0) - tension) *
+           (p2 - p1 + t12 * ((p3 - p2) / t23 - (p3 - p1) / (t12 + t23)));
+    }
     VEC3<T> a = 2.0f * (p1 - p2) + m1 + m2;
     VEC3<T> b = -3.0f * (p1 - p2) - m1 - m1 - m2;
     VEC3<T> c = m1;

@@ -140,7 +140,8 @@ inline vec3 pierce_midpoint_proxy(const vec3 &foot_pos, const vec3 &pierce_pos) 
 
 inline inward_pierce_vertex_result pierce_inward_vertex(
     const asawa::shell::shell &shell, asawa::shell::VertId foot,
-    const std::vector<vec3> &x, const arp::bvh_tree<3> &face_tree,
+    const std::vector<vec3> &x,
+    const hepworth::block::triangle_ray_index &face_tree,
     const std::vector<index_t> &face_map,
     const hepworth::block::slab_pierce_config &cfg, real avg_edge_length) {
   inward_pierce_vertex_result out;
@@ -308,7 +309,8 @@ struct inward_pierce_probe_result {
 inline inward_pierce_probe_result pierce_inward_probe(
     const asawa::shell::shell &shell, const vec3 &origin, const vec3 &n_out,
     asawa::shell::FaceId source_face, const std::vector<vec3> &x,
-    const arp::bvh_tree<3> &face_tree, const std::vector<index_t> &face_map,
+    const hepworth::block::triangle_ray_index &face_tree,
+    const std::vector<index_t> &face_map,
     const hepworth::block::slab_pierce_config &cfg, real avg_edge_length) {
   inward_pierce_probe_result out;
   out.foot_pos = origin;
@@ -323,14 +325,15 @@ inline inward_pierce_probe_result pierce_inward_probe(
       std::max(cfg.self_skip_tol, cfg.t_min_scale * avg_edge_length);
   const real lift =
       std::max(t_min * real(2.0), cfg.origin_lift_frac * avg_edge_length);
-  const arp::Ray ray(origin + out.foot_normal * lift, -out.foot_normal, t_min,
-                     cfg.t_max);
+  const hepworth::block::slab_ray ray(origin + out.foot_normal * lift,
+                                      -out.foot_normal, t_min, cfg.t_max);
 
-  std::vector<arp::ray_hit<3>> hits =
-      arp::ray_slop_pierce_tree(face_tree, ray, slop);
-  arp::ray_hits_make_min_heap(hits, &ray);
+  std::vector<hepworth::block::slab_ray_hit> hits =
+      face_tree.ray_slop_pierce(ray, slop);
+  hepworth::block::slab_ray_hits_make_min_heap(hits, &ray);
   while (!hits.empty()) {
-    const arp::ray_hit<3> h = arp::ray_hits_pop_min(hits, &ray);
+    const hepworth::block::slab_ray_hit h =
+        hepworth::block::slab_ray_hits_pop_min(hits, &ray);
     const auto mapped =
         hepworth::block::slab_pierce_hit_from_bvh(shell, face_map, h);
     if (!mapped) {
@@ -342,7 +345,8 @@ inline inward_pierce_probe_result pierce_inward_probe(
     if ((mapped->hit.point - origin).norm() < min_spine) {
       continue;
     }
-    if (arp::ray_distance_to_point(ray, mapped->hit.point) > slop + real(1e-4)) {
+    if (hepworth::block::slab_ray_distance_to_point(ray, mapped->hit.point) >
+        slop + real(1e-4)) {
       continue;
     }
     out.pierce_pos = mapped->hit.point;
@@ -366,7 +370,8 @@ inline std::vector<pierce_cylinder_sample> compute_pierce_cylinder_medial_at(
   }
 
   const real avg_len = asawa::shell::avg_length(shell, x);
-  arp::bvh_tree<3>::ptr face_tree = hepworth::block::make_shell_face_bvh(shell, x);
+  hepworth::block::triangle_ray_index::ptr face_tree =
+      hepworth::block::make_shell_face_bvh(shell, x);
   if (!face_tree) {
     return out;
   }
@@ -500,7 +505,7 @@ inline std::vector<pierce_cylinder_sample> compute_pierce_cylinder_medial(
   }
 
   const real avg_len = asawa::shell::avg_length(shell, x);
-  arp::bvh_tree<3>::ptr face_tree =
+  hepworth::block::triangle_ray_index::ptr face_tree =
       hepworth::block::make_shell_face_bvh(shell, x);
   if (!face_tree) {
     return out;

@@ -9,7 +9,7 @@
 
 // #include "subdivide.hpp"
 
-#include "gaudi/arp/hash_tree.hpp"
+#include "gaudi/asawa/spatial_index.hpp"
 #include "gaudi/geometry_logger.hpp"
 #include <array>
 #include <cmath>
@@ -110,7 +110,7 @@ public:
 
   using data_type = std::vector<vec3>;
   using edge_index_type = std::vector<index_t>;
-  using permutation_index_type = arp::bvh_tree<2>::permutation_index_type;
+  using permutation_index_type = std::vector<index_t>;
   using edge_view_type = adjacency_view<data_type, edge_index_type>;
   // Use permuted_simplex_view for tuple-based access
   using permuted_edge_view_type =
@@ -119,16 +119,21 @@ public:
   template <typename A> using edge_slice = slice<2, A>;
   template <typename A> using point_slice = slice<1, A>;
 
-  static ptr create(rod::ptr R, real Cc, real Cs, real Cm) {
-    ptr Rd = std::make_shared<dynamic>(R, Cc, Cs, Cm);
+  static ptr create(rod::ptr R, real Cc, real Cs, real Cm,
+                    proximity_index::ptr edge_index = nullptr) {
+    ptr Rd = std::make_shared<dynamic>(R, Cc, Cs, Cm, std::move(edge_index));
     return Rd;
   }
 
-  dynamic(rod::ptr R, real Cc, real Cs, real Cm)
-      : _Cc(Cc), _Cs(Cs), _Cm(Cm), __R(R) {
-    edge_verts_ = __R->get_edge_vert_ids();
-    edge_set_.emplace(__R->x(), edge_verts_);
-    bvh_tree = arp::bvh_tree<2>::create(*edge_set_);
+  dynamic(rod::ptr R, real Cc, real Cs, real Cm,
+          proximity_index::ptr edge_index = nullptr)
+      : __R(R), edge_index_(std::move(edge_index)), _Cc(Cc), _Cs(Cs), _Cm(Cm) {
+    update_tree();
+  }
+
+  void set_spatial_index(proximity_index::ptr edge_index) {
+    edge_index_ = std::move(edge_index);
+    update_tree();
   }
 
   void set_collapse_threshold(real Cc) { _Cc = Cc; }
@@ -174,7 +179,7 @@ public:
       const edge_slice<PTYPE> edge(edges_B, k);
       int kk = edges_B.get_index(k);
       std::vector<index_t> neighbors =
-          bvh_tree->find_neighbors(edge, tol);
+          edge_index_->find_edge_neighbors(edge[0], edge[1], tol);
       if (neighbors.empty()) {
         // Emit a sentinel so every query edge has at least one result slot;
         // downstream wrappers filter on negative ids.
@@ -223,7 +228,7 @@ public:
     for (int k = 0; k < num_points; k++) {
       const point_slice<PTYPE> point(points_B, k);
       std::vector<index_t> neighbors =
-          bvh_tree->find_neighbors(point, tol);
+          edge_index_->find_point_neighbors(point[0], tol);
       if (neighbors.empty()) {
         // Emit a sentinel so every query point has at least one result slot;
         // downstream wrappers filter on negative ids.
@@ -272,11 +277,11 @@ public:
   }
 
   std::array<index_t, 2> get_edge_ids(const index_t &i) {
-    if (!edge_set_) {
+    if (edge_verts_.empty()) {
       edge_verts_ = __R->get_edge_vert_ids();
-      edge_set_.emplace(__R->x(), edge_verts_);
     }
-    return edge_set_->tuple_ids(i);
+    return {edge_verts_[static_cast<size_t>(2 * i + 0)],
+            edge_verts_[static_cast<size_t>(2 * i + 1)]};
   }
 
   std::array<index_t, 4> get_collision_ids(const std::array<index_t, 2> &edge_ids) {
@@ -359,6 +364,14 @@ public:
             if (rod_triangle_pierces_any_edge(*__R, xn, x_mid, __R->x()[jnn],
                                               excl2, 4)) {
               safe_collapse = false;
+            } else {
+              const real min_clear =
+                  std::max(real(0.75) * __R->_r, real(0.25) * l);
+              if (!rod_collapse_preserves_clearance(*__R, xp, xc, xn,
+                                                    __R->x()[jnn], x_mid, excl2,
+                                                    4, min_clear)) {
+                safe_collapse = false;
+              }
             }
           }
         }
@@ -375,17 +388,14 @@ public:
 
   void update_tree() {
     edge_verts_ = __R->get_edge_vert_ids();
-    edge_set_.emplace(__R->x(), edge_verts_);
-    if (!bvh_tree)
-      bvh_tree = arp::bvh_tree<2>::create(*edge_set_);
-    else
-      bvh_tree->update(*edge_set_);
+    if (!edge_index_)
+      edge_index_ = make_default_edge_index();
+    edge_index_->update(__R->x(), edge_verts_);
   }
 
   rod::ptr __R;
   std::vector<index_t> edge_verts_;
-  std::optional<arp::simplex_set<2>> edge_set_;
-  arp::bvh_tree<2>::ptr bvh_tree;
+  proximity_index::ptr edge_index_;
   real _Cc, _Cs, _Cm; // collapse, stretch, bridge
 };
 } // namespace rod

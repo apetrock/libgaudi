@@ -1,11 +1,10 @@
 #ifndef __M2TREE_CODE__
 #define __M2TREE_CODE__
 
-#include "gaudi/arp/datums.hpp"
+#include "gaudi/calder/datums.hpp"
+#include "gaudi/calder/tree_port.hpp"
 #include "gaudi/common.h"
 #include "gaudi/geometry_types.hpp"
-#include "gaudi/arp/hash_tree.hpp"
-#include "gaudi/arp/tree_view.hpp"
 #include "gaudi/logger.hpp"
 #include <vector>
 #include "gaudi/geometry_logger.hpp"
@@ -14,7 +13,9 @@ namespace gaudi {
 namespace calder {
 
 template <typename TREE> void test_extents(const TREE &tree) {
-  for (const auto &ext : tree.bvh_.internal) {
+  const bvh_view view = to_bvh_view(tree);
+  for (size_t i = 0; i < view.internal_count; ++i) {
+    const ext::extents_t &ext = view.internal_bbox(static_cast<index_t>(i));
     vec4 c(0.5, 0.5, 0.1, 1.0);
     geometry_logger::ext(ext[0], ext[1], c);
   }
@@ -29,8 +30,9 @@ void test_pyramid(const TREE &tree, const std::vector<index_t> &q_indices,
 
   datum_t<vec3>::ptr x_datum = datum_t<vec3>::create(q_indices, wq);
   x_datum->pyramid(tree);
-  for (size_t i = 0; i < tree.internal_nodes_.size(); i++) {
-    const ext::extents_t &ext = tree.bvh_.internal[i];
+  const bvh_view view = to_bvh_view(tree);
+  for (size_t i = 0; i < view.internal_count; i++) {
+    const ext::extents_t &ext = view.internal_bbox(static_cast<index_t>(i));
     vec3 cen = 0.5 * (ext[0] + ext[1]);
     vec3 N = x_datum->node_data()[i];
     vec4 c(0.0, 0.5, 0.8, 1.0);
@@ -43,8 +45,9 @@ void test_pyramid_scalar(const TREE &tree, const std::vector<index_t> &q_indices
                          const std::vector<real> &q) {
   datum_t<real>::ptr x_datum = datum_t<real>::create(q_indices, q);
   x_datum->pyramid(tree);
-  for (size_t i = 0; i < tree.internal_nodes_.size(); i++) {
-    const ext::extents_t &ext = tree.bvh_.internal[i];
+  const bvh_view view = to_bvh_view(tree);
+  for (size_t i = 0; i < view.internal_count; i++) {
+    const ext::extents_t &ext = view.internal_bbox(static_cast<index_t>(i));
     real w = x_datum->node_data()[i];
     (void)w;
     (void)ext;
@@ -61,53 +64,49 @@ void test_pyramid_scalar(const TREE &tree, const std::vector<index_t> &q_indices
 // on_far:  void(index_t node_id, index_t query_id, const vec3 &query)
 // on_leaf: void(index_t leaf_id, index_t orig_id, index_t query_id, const vec3 &query)
 //
-// The walk is sourced entirely through arp::tree_view (canonical radix node
-// arrays + bounding boxes), so it is identical for any backend (Morton BVH or
-// the modernized legacy AABB) that exposes that representation.
+// Walks directly over `calder::bvh_view` flat arrays with zero virtual calls.
 template <typename TREE, typename OnFar, typename OnLeaf>
 void traverse_bh_opening(const TREE &tree, index_t query_id,
                          const vec3 &query, real eps,
                          OnFar &&on_far, OnLeaf &&on_leaf) {
-  const arp::tree_view view = arp::make_tree_view(tree);
-  const auto &internal_nodes = view.internal_nodes();
-
-  if (internal_nodes.empty())
+  const bvh_view view = to_bvh_view(tree);
+  if (view.internal_count == 0)
     return;
 
-  arp::small_stack<int, 128> stack;
+  small_stack<int, 128> stack;
   stack.push_back(0);
 
   while (!stack.empty()) {
-    int node_id = stack.back();
+    const int node_id = stack.back();
     stack.pop_back();
-    const auto &node = internal_nodes[node_id];
-    if (node.split == arp::UNULL)
+    const radix_node &node = view.internal_nodes[node_id];
+    if (node.split == k_null_node)
       continue;
 
     // Leaf children are single primitives -- always process them exactly.
     // Only apply the opening test when both children are internal subtrees.
-    if (arp::left_leaf(node) || arp::right_leaf(node)) {
-      if (arp::left_leaf(node)) {
-        index_t leaf_id = node.start;
-        index_t orig_id = view.get_index(leaf_id);
+    if (left_leaf(node) || right_leaf(node)) {
+      if (left_leaf(node)) {
+        const index_t leaf_id = node.start;
+        const index_t orig_id = view.get_index(leaf_id);
         on_leaf(leaf_id, orig_id, query_id, query);
       } else {
         stack.push_back(node.split);
       }
 
-      if (arp::right_leaf(node)) {
-        index_t leaf_id = node.end;
-        index_t orig_id = view.get_index(leaf_id);
+      if (right_leaf(node)) {
+        const index_t leaf_id = node.end;
+        const index_t orig_id = view.get_index(leaf_id);
         on_leaf(leaf_id, orig_id, query_id, query);
       } else {
         stack.push_back(node.split + 1);
       }
     } else {
       const ext::extents_t &e = view.internal_bbox(node_id);
-      vec3 de = e[1] - e[0];
-      real r = real(0.5) * de.norm();
-      vec3 pj = real(0.5) * (e[0] + e[1]);
-      real dc = va::dist(query, pj);
+      const vec3 de = e[1] - e[0];
+      const real r = real(0.5) * de.norm();
+      const vec3 pj = real(0.5) * (e[0] + e[1]);
+      const real dc = va::dist(query, pj);
 
       if (eps > real(0) && dc > r && r < dc * eps) {
         on_far(node_id, query_id, query);
@@ -127,11 +126,11 @@ void log_bvh_barnes_hut(const TREE &tree, const std::vector<vec3> &queries,
                         real eps,
                         const vec4 &far_color = vec4(0.5, 0.5, 0.1, 1.0),
                         const vec4 &near_color = vec4(0.1, 0.8, 0.2, 1.0)) {
-  const arp::tree_view view = arp::make_tree_view(tree);
+  const bvh_view view = to_bvh_view(tree);
   for (int qi = 0; qi < static_cast<int>(queries.size()); qi++) {
     traverse_bh_opening(
         tree, qi, queries[qi], eps,
-        [&](index_t node_id, index_t, const vec3 & query) {
+        [&](index_t node_id, index_t, const vec3 &query) {
           const ext::extents_t &e = view.internal_bbox(node_id);
           vec3 cen = 0.5 * (e[0] + e[1]);
           geometry_logger::line(cen, query, far_color);
@@ -139,7 +138,6 @@ void log_bvh_barnes_hut(const TREE &tree, const std::vector<vec3> &queries,
         },
         [&](index_t leaf_id, index_t, index_t, const vec3 &) {
           const ext::extents_t &e = view.leaf_bbox(leaf_id);
-          vec3 cen = 0.5 * (e[0] + e[1]);
           geometry_logger::ext(e[0], e[1], near_color);
           geometry_logger::point(queries[qi], near_color);
         });
@@ -193,7 +191,8 @@ public:
 
     vector<Q> u(pov.size(), z::zero<Q>());
 
-    if (__tree.internal_nodes_.empty())
+    const bvh_view view = to_bvh_view(__tree);
+    if (view.internal_count == 0)
       return u;
 
 #pragma omp parallel for

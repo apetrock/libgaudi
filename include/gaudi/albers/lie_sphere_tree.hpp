@@ -23,7 +23,7 @@
 /// `E_ss` in the far field.
 
 #include "gaudi/albers/lie_sphere.hpp"
-#include "gaudi/arp/edge_cov_tree.hpp" // cov_acc / solve / radix nodes / pyramid
+#include "gaudi/albers/radix_tree_pod.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -43,13 +43,13 @@ inline vec6 lie_sphere_hat(const vec6 &S) {
   return S / n;
 }
 
-inline arp::cov_axis lie_sphere_cov_axis(const mat6 &cov) {
-  return arp::solve(cov);
+inline cov6_axis lie_sphere_cov_axis(const mat6 &cov) {
+  return solve_cov6(cov);
 }
 
 /// Build the radix topology by breadth-first 6D cov splits on `Ŝ`.
-inline std::tuple<std::vector<index_t>, std::vector<arp::radix_tree_node>,
-                  std::vector<arp::radix_tree_node>, std::vector<vec6>,
+inline std::tuple<std::vector<index_t>, std::vector<radix_node>,
+                  std::vector<radix_node>, std::vector<vec6>,
                   std::vector<vec6>>
 build_lie_sphere_cov(const std::vector<vec6> &S,
                      std::vector<index_t> *bfs_order_out = nullptr) {
@@ -66,12 +66,12 @@ build_lie_sphere_cov(const std::vector<vec6> &S,
   for (index_t i = 0; i < n; ++i)
     all_hats[static_cast<size_t>(i)] = lie_sphere_hat(S[static_cast<size_t>(i)]);
 
-  std::vector<arp::radix_tree_node> leaf(static_cast<size_t>(n));
+  std::vector<radix_node> leaf(static_cast<size_t>(n));
   for (index_t i = 0; i < n; ++i) {
     leaf[static_cast<size_t>(i)].start = i;
     leaf[static_cast<size_t>(i)].end = i + 1;
-    leaf[static_cast<size_t>(i)].split = arp::UNULL;
-    leaf[static_cast<size_t>(i)].parent = arp::UNULL;
+    leaf[static_cast<size_t>(i)].split = k_null_node;
+    leaf[static_cast<size_t>(i)].parent = k_null_node;
   }
 
   auto leaf_hats = [&]() {
@@ -86,7 +86,7 @@ build_lie_sphere_cov(const std::vector<vec6> &S,
     return {std::move(order), {}, std::move(leaf), {}, leaf_hats()};
   }
 
-  std::vector<arp::radix_tree_node> internal(static_cast<size_t>(n - 1));
+  std::vector<radix_node> internal(static_cast<size_t>(n - 1));
   std::vector<vec6> mu(static_cast<size_t>(n - 1), vec6::Zero());
   if (bfs_order_out)
     bfs_order_out->reserve(static_cast<size_t>(n - 1));
@@ -101,7 +101,7 @@ build_lie_sphere_cov(const std::vector<vec6> &S,
   std::vector<Frame> level;
   std::vector<Frame> next;
   std::vector<ChildSlot> next_slots;
-  level.push_back({0, n - 1, 0, arp::UNULL});
+  level.push_back({0, n - 1, 0, k_null_node});
 
   while (!level.empty()) {
     if (bfs_order_out) {
@@ -128,14 +128,14 @@ build_lie_sphere_cov(const std::vector<vec6> &S,
         mean /= mean_n;
       mu[static_cast<size_t>(f.id)] = mean;
 
-      arp::cov_acc acc;
+      cov6_acc acc;
       for (index_t i = f.s; i <= f.e; ++i) {
         const vec6 u =
             all_hats[static_cast<size_t>(order[static_cast<size_t>(i)])] - mean;
-        arp::append_cov(acc, u);
+        append_cov6(acc, u);
       }
-      const mat6 cov = arp::build_cov(acc);
-      const arp::cov_axis solved = lie_sphere_cov_axis(cov);
+      const mat6 cov = build_cov6(acc);
+      const cov6_axis solved = lie_sphere_cov_axis(cov);
       const bool degenerate = solved.degenerate;
       const vec6 E = solved.axis;
 
@@ -151,7 +151,7 @@ build_lie_sphere_cov(const std::vector<vec6> &S,
       }
       const bool empty_side = degenerate || n_left == 0 || n_left == count;
 
-      index_t m = arp::UNULL;
+      index_t m = k_null_node;
       if (!empty_side) {
         std::stable_partition(
             order.begin() + f.s, order.begin() + f.e + 1, [&](index_t prim) {
@@ -211,8 +211,8 @@ build_lie_sphere_cov(const std::vector<vec6> &S,
 class lie_sphere_tree {
 public:
   std::vector<index_t> indices_;
-  std::vector<arp::radix_tree_node> internal_nodes_;
-  std::vector<arp::radix_tree_node> leaf_nodes_;
+  std::vector<radix_node> internal_nodes_;
+  std::vector<radix_node> leaf_nodes_;
   std::vector<vec6> mu_;       // internal mean Ŝ
   std::vector<vec6> leaf_hat_; // permuted leaf Ŝ
   std::vector<vec6> leaf_S_;   // permuted original S
@@ -340,11 +340,11 @@ public:
     for (size_t bi = bfs_order_.size(); bi-- > 0;) {
       const size_t uid = static_cast<size_t>(bfs_order_[bi]);
       const auto &node = internal_nodes_[uid];
-      if (node.split == arp::UNULL)
+      if (node.split == k_null_node)
         continue;
 
-      const bool l_leaf = arp::left_leaf(node);
-      const bool r_leaf = arp::right_leaf(node);
+      const bool l_leaf = left_leaf(node);
+      const bool r_leaf = right_leaf(node);
       const size_t l_idx =
           static_cast<size_t>(l_leaf ? node.start : node.split);
       const size_t r_idx =
@@ -467,14 +467,14 @@ void traverse_lie_opening(const lie_sphere_tree &tree, index_t query_id,
   }
 
   const vec6 qhat = lie_sphere_hat(query_S);
-  arp::small_stack<index_t, 128> stack;
+  small_stack<index_t, 128> stack;
   stack.push_back(0);
 
   while (!stack.empty()) {
     const index_t node_id = stack.back();
     stack.pop_back();
     const auto &node = internal_nodes[static_cast<size_t>(node_id)];
-    if (node.split == arp::UNULL)
+    if (node.split == k_null_node)
       continue;
 
     if (lie_contact_mac(qhat, tree.mu(node_id), tree.hat_min(node_id),
@@ -483,14 +483,14 @@ void traverse_lie_opening(const lie_sphere_tree &tree, index_t query_id,
       continue;
     }
 
-    if (arp::left_leaf(node)) {
+    if (left_leaf(node)) {
       const index_t leaf_id = node.start;
       on_leaf(leaf_id, tree.get_index(static_cast<size_t>(leaf_id)));
     } else {
       stack.push_back(node.split);
     }
 
-    if (arp::right_leaf(node)) {
+    if (right_leaf(node)) {
       const index_t leaf_id = node.end;
       on_leaf(leaf_id, tree.get_index(static_cast<size_t>(leaf_id)));
     } else {

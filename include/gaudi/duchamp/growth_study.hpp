@@ -850,7 +850,7 @@ public:
       prism_cfg.rbf_nr_iters = _rbf_nr_iters;
       prism_cfg.rbf_n_centers = _rbf_n_centers;
 
-      arp::bvh_tree<3>::ptr face_tree =
+      hepworth::block::triangle_ray_index::ptr face_tree =
           hepworth::block::make_shell_face_bvh(*__M, x);
       const std::vector<index_t> face_map = __M->get_face_map(true);
       size_t n_twist = 0;

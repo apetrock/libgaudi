@@ -12,7 +12,6 @@
 #include "gaudi/albers/chord_contact_energy.hpp"
 #include "gaudi/albers/lie_sphere.hpp"
 #include "gaudi/albers/mobius_knot_energy.hpp"
-#include "gaudi/arp/arp.h"
 #include "gaudi/calder/tree_code.hpp"
 #include "gaudi/common.h"
 
@@ -649,11 +648,11 @@ inline lie_tp_parts lie_tp_energy_bh(const std::vector<vec3> &x,
     mk[static_cast<size_t>(i)] = mass[static_cast<size_t>(i)] * k[static_cast<size_t>(i)];
   }
 
-  arp::T1::ptr tree = arp::T1::create(adj, x, 12);
-  if (!tree || tree->internal_nodes_.empty())
+  calder::T1::ptr tree = calder::T1::create(adj, x, 12);
+  if (!tree || tree->internal_count() == 0)
     return lie_tp_energy(x, k, n0, beta, skip_adjacent, mu, lam);
 
-  calder::fast_summation<arp::T1> sum(*tree);
+  calder::fast_summation<calder::T1> sum(*tree);
   sum.bind(calder::scalar_datum::create(ids, mass));
   sum.bind(calder::vec3_datum::create(ids, mx));
   sum.bind(calder::vec3_datum::create(ids, mN));

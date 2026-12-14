@@ -1166,10 +1166,13 @@ to_albers_cfg(const conformal_force_config &fcfg) {
   c.skip_adjacent = fcfg.skip_adjacent;
   c.bh_eps = fcfg.bh_eps;
   c.cone_eps = fcfg.cone_eps;
+  c.leaf_quad_pts = fcfg.leaf_quad_pts;
   c.w_mobius = fcfg.w_mobius;
   c.w_tp = fcfg.w_tp;
   c.w_sphere = fcfg.w_sphere;
   c.w_plucker = fcfg.w_plucker;
+  c.w_scale_inv = fcfg.w_scale_inv;
+  c.w_elastic = fcfg.w_elastic;
   c.use_osculating_kappa = fcfg.use_osculating_kappa;
   return c;
 }
@@ -1227,12 +1230,17 @@ inline void build_level_state(asawa::rod::rod &rod, const std::vector<int> &ep0,
                               sobolev_edge_kernel_data &kernel_data,
                               void *ctx) {
   const size_t ne = ep0.size();
-  M_edge.assign(ne, mat3::Identity());
+  M_edge.clear();
   kernel_data = sobolev_edge_kernel_data{};
   if (ctx == nullptr || ne == 0)
     return;
 
   const auto &fcfg = *static_cast<const conformal_force_config *>(ctx);
+  const real w_norm = std::max(fcfg.mg_normal_stiffness, real(1.0)) - real(1.0);
+  const real w_curv = std::max(fcfg.mg_curv_stiffness, real(0.0));
+  const bool want_tensor_M = (w_norm > real(0.0) || w_curv > real(0.0));
+  if (want_tensor_M)
+    M_edge.assign(ne, mat3::Identity());
   const auto pack = rod_loop_detail::extract_closed_loops(rod);
   if (pack.loops.empty())
     return;
@@ -1274,21 +1282,22 @@ inline void build_level_state(asawa::rod::rod &rod, const std::vector<int> &ep0,
   const bool want_kdata = fcfg.use_derived_sobolev && fcfg.mg_kernel_w > real(0);
   if (want_kdata) {
     kernel_data.active = true;
+    kernel_data.kind = sobolev_kernel_kind::conformal;
     kernel_data.use_dual_binormal = true;
-    kernel_data.w_bar = fcfg.w * std::max(rw.w_sph, real(1e-4));
-    kernel_data.w_ss = fcfg.w * (rw.w_mob + rw.w_plucker + rw.w_tp);
+    kernel_data.w_mob = rw.w_mob;
+    kernel_data.w_tp = rw.w_tp;
+    kernel_data.w_plucker = rw.w_plucker;
+    kernel_data.w_sph = rw.w_sph;
+    kernel_data.use_kappa = rw.use_kappa;
     kernel_data.p = fcfg.p;
-    kernel_data.eps_bar = std::max(fcfg.eps, real(1e-4));
-    kernel_data.eps_ss = std::max(fcfg.eps, real(1e-3));
-    kernel_data.scale = fcfg.mg_kernel_w;
+    kernel_data.eps_conf = std::max(fcfg.eps, real(1e-4));
+    kernel_data.norm2_floor = real(0.05) / std::max(r_rms * r_rms, real(1e-6));
+    kernel_data.scale = std::max(fcfg.mg_kernel_w, real(0));
     kernel_data.N.assign(ne, vec3::UnitY());
     kernel_data.B.assign(ne, vec3::UnitZ());
     kernel_data.kappaN.assign(ne, real(0.0));
     kernel_data.kappaB.assign(ne, real(0.0));
   }
-
-  const real w_norm = std::max(fcfg.mg_normal_stiffness, real(1.0)) - real(1.0);
-  const real w_curv = std::max(fcfg.mg_curv_stiffness, real(0.0));
 
   for (size_t e = 0; e < ne; ++e) {
     const int u0 = ep0[e];
@@ -1340,20 +1349,22 @@ inline void build_level_state(asawa::rod::rod &rod, const std::vector<int> &ep0,
       kernel_data.kappaB[e] = kb;
     }
 
-    mat3 M = mat3::Identity();
-    if (w_norm > real(0.0))
-      M.noalias() += w_norm * (ne_vec * ne_vec.transpose());
-    if (w_curv > real(0.0)) {
-      const real kn_rel = kn * r_rms;
-      const real kb_rel = kb * r_rms;
-      const real cN =
-          (kn_rel * kn_rel) / (real(1.0) + real(0.25) * kn_rel * kn_rel);
-      const real cB =
-          (kb_rel * kb_rel) / (real(1.0) + real(0.25) * kb_rel * kb_rel);
-      M.noalias() += (w_curv * cN) * (ne_vec * ne_vec.transpose());
-      M.noalias() += (w_curv * cB) * (be * be.transpose());
+    if (want_tensor_M) {
+      mat3 M = mat3::Identity();
+      if (w_norm > real(0.0))
+        M.noalias() += w_norm * (ne_vec * ne_vec.transpose());
+      if (w_curv > real(0.0)) {
+        const real kn_rel = kn * r_rms;
+        const real kb_rel = kb * r_rms;
+        const real cN =
+            (kn_rel * kn_rel) / (real(1.0) + real(0.25) * kn_rel * kn_rel);
+        const real cB =
+            (kb_rel * kb_rel) / (real(1.0) + real(0.25) * kb_rel * kb_rel);
+        M.noalias() += (w_curv * cN) * (ne_vec * ne_vec.transpose());
+        M.noalias() += (w_curv * cB) * (be * be.transpose());
+      }
+      M_edge[e] = real(0.5) * (M + M.transpose());
     }
-    M_edge[e] = real(0.5) * (M + M.transpose());
   }
 }
 

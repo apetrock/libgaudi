@@ -1,9 +1,8 @@
 #ifndef GAUDI_CALDER_SHELL_AREA_CONSERVATION_TEST_HPP
 #define GAUDI_CALDER_SHELL_AREA_CONSERVATION_TEST_HPP
 
-#include "gaudi/arp/hash_tree.hpp"
 #include "gaudi/asawa/shell/datum_x.hpp"
-#include "gaudi/arp/datums.hpp"
+#include "gaudi/calder/datums.hpp"
 #include "gaudi/calder/leaf_count.hpp"
 #include "gaudi/calder/tree_code.hpp"
 #include "gaudi/test/bvh_tests.hpp"
@@ -21,11 +20,11 @@ namespace test {
 namespace {
 
 template <typename T>
-T t3_scalar_datum(calder::fast_summation<arp::T3>::Node_Type node_type,
+T t3_scalar_datum(calder::fast_summation<calder::T3>::Node_Type node_type,
                   index_t j, const std::vector<calder::datum::ptr> &data) {
   const typename calder::datum_t<T>::ptr F =
       std::static_pointer_cast<typename calder::datum_t<T>>(data[0]);
-  if (node_type == calder::fast_summation<arp::T3>::Node_Type::LEAF)
+  if (node_type == calder::fast_summation<calder::T3>::Node_Type::LEAF)
     return F->sorted_leaf_data()[j];
   return F->node_data()[j];
 }
@@ -39,16 +38,16 @@ real shell_recovered_scalar_area(asawa::shell::shell &M,
   std::vector<index_t> face_ix(face_ids.begin(), face_ids.end());
   std::vector<real> Ac =
       asawa::shell::compress_to_range<real>(face_ix, areas);
-  arp::T3::ptr tree = arp::T3::create(face_vert_ids, x, 24);
-  calder::fast_summation<arp::T3> sum(*tree);
+  calder::T3::ptr tree = calder::T3::create(face_vert_ids, x, 24);
+  calder::fast_summation<calder::T3> sum(*tree);
   sum.bind<real>(face_ix, Ac);
   std::vector<vec3> pov = {pi};
   std::vector<real> u = sum.calc<real>(
       pov,
       [](const index_t &i, const index_t &j, const vec3 &pi,
          const std::vector<calder::datum::ptr> &data,
-         calder::fast_summation<arp::T3>::Node_Type node_type,
-         const arp::T3 &tree) -> real {
+         calder::fast_summation<calder::T3>::Node_Type node_type,
+         const calder::T3 &tree) -> real {
         (void)i;
         (void)pi;
         (void)tree;
@@ -56,8 +55,8 @@ real shell_recovered_scalar_area(asawa::shell::shell &M,
       },
       [](const index_t &i, const index_t &j, const vec3 &pi,
          const std::vector<calder::datum::ptr> &data,
-         calder::fast_summation<arp::T3>::Node_Type node_type,
-         const arp::T3 &tree) -> real {
+         calder::fast_summation<calder::T3>::Node_Type node_type,
+         const calder::T3 &tree) -> real {
         (void)i;
         (void)pi;
         (void)tree;

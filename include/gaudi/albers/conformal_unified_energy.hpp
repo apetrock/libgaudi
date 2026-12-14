@@ -44,6 +44,7 @@ struct conformal_unified_config {
   int skip_adjacent = 1;
   real bh_eps = real(0.25);   ///< <= 0 selects exact dense O(N^2)
   real cone_eps = real(0.35); ///< max frame cone shrinkage (1 - |X_bar|^2 <= cone_eps^2); <= 0 disables
+  int leaf_quad_pts = 1;     ///< Near-field leaf edge quadrature order: 1 (midpoint), 2 (2x2 GL), 3 (3x3 GL)
 
   /// Explicit weights (used when `mode == conformal_energy_mode::custom`).
   real w_mobius = real(1.0);
@@ -51,6 +52,13 @@ struct conformal_unified_config {
   real w_sphere = real(1.0);
   real w_plucker = real(0.0);
   bool use_osculating_kappa = true;
+
+  /// Length-free knot energy extensions:
+  ///   E_total = w * (L^{w_scale_inv * (p - 2)} E_pair
+  ///                  + w_elastic * sum_c L_c * int_c kappa^2 ds)
+  real w_scale_inv = real(0.0); ///< Option A: 1.0 gives exact L^{p-2} E_pair scale invariance
+  real w_elastic = real(0.0);   ///< Option B: per-component DER bending sum_c L_c * B_DER,c
+  real elastic_delta = real(1e-4); ///< smooth hairpin guard in 1 + T_prv.T_i + delta
 };
 
 struct conformal_resolved_weights {
@@ -617,19 +625,41 @@ inline bool node_contains_skip_neighbor(const conformal_edge_geom &eg,
   return false;
 }
 
+inline void leaf_gl_quad_rule(int q_pts, int &q_out, real xi_out[3],
+                                real qw_out[3]) {
+  q_out = std::clamp(q_pts, 1, 3);
+  if (q_out == 1) {
+    xi_out[0] = real(0.0);
+    qw_out[0] = real(1.0);
+    return;
+  }
+  if (q_out == 2) {
+    // Gauss-Legendre 2-point on [-0.5, 0.5]
+    constexpr real half_inv_sqrt3 = real(0.28867513459481288225);
+    xi_out[0] = -half_inv_sqrt3;
+    xi_out[1] = half_inv_sqrt3;
+    qw_out[0] = real(0.5);
+    qw_out[1] = real(0.5);
+    return;
+  }
+  // Gauss-Legendre 3-point on [-0.5, 0.5]
+  constexpr real half_sqrt3_5 = real(0.38729833462074168852);
+  xi_out[0] = -half_sqrt3_5;
+  xi_out[1] = real(0.0);
+  xi_out[2] = half_sqrt3_5;
+  qw_out[0] = real(5.0) / real(18.0);
+  qw_out[1] = real(8.0) / real(18.0);
+  qw_out[2] = real(5.0) / real(18.0);
+}
+
 inline real eval_pair_energy_only(
     const conformal_edge_geom &eg, const conformal_resolved_weights &rw,
-    size_t i, size_t j, real eps2, real hp, real scale_w) {
+    size_t i, size_t j, real eps2, real hp, real scale_w,
+    int leaf_quad_pts = 1) {
   const real wi = eg.w[i];
   const real wj = eg.w[j];
   if (!(wi > real(0)) || !(wj > real(0)))
     return real(0);
-
-  const vec3 r = eg.m[i] - eg.m[j];
-  const real r2 = r.squaredNorm();
-  const real s = std::max(r2 + eps2, real(1e-30));
-  const real inv_s = real(1.0) / s;
-  const real inv_s2 = inv_s * inv_s;
 
   const vec3 &Ti = eg.T[i];
   const vec3 &Tj = eg.T[j];
@@ -638,60 +668,86 @@ inline real eval_pair_energy_only(
   const vec3 &bi = eg.b_vec[i];
   const vec3 &bj = eg.b_vec[j];
 
-  const real a_T = Ti.dot(r);
-  const real b_T = Tj.dot(r);
   const real c_T = Ti.dot(Tj);
-  const real a_n = ni.dot(r);
-  const real b_n = nj.dot(r);
   const real c_n = ni.dot(nj);
-  const real a_b = bi.dot(r);
-  const real b_b = bj.dot(r);
   const real c_b = bi.dot(bj);
+  const real kni = eg.kn[i];
+  const real kbi = eg.kb[i];
+  const real knj = eg.kn[j];
+  const real kbj = eg.kb[j];
 
-  real norm2 = real(0.0);
-  if (rw.w_mob != real(0.0)) {
-    const real N_Q =
-        real(0.25) * ((real(3.0) + c_T - c_n - c_b) * r2 -
-                      real(2.0) * a_T * b_T + real(2.0) * a_n * b_n +
-                      real(2.0) * a_b * b_b);
-    norm2 += rw.w_mob * std::max(N_Q, real(0.0)) * inv_s2;
-  }
-  if (rw.w_tp != real(0.0)) {
-    const real N_T = std::max(r2 - a_T * a_T, real(0.0));
-    norm2 += rw.w_tp * N_T * inv_s2;
-  }
-  if (rw.w_plucker != real(0.0)) {
-    const real raw_Kn = (real(1.0) - c_n) * inv_s + real(2.0) * a_n * b_n * inv_s2;
-    const real raw_Kb = (real(1.0) - c_b) * inv_s + real(2.0) * a_b * b_b * inv_s2;
-    norm2 += rw.w_plucker *
-             (std::max(raw_Kn, real(0.0)) + std::max(raw_Kb, real(0.0)));
-  }
-  if (rw.w_sph != real(0.0)) {
-    const real cni = -eg.kn[i] - real(2.0) * a_n * inv_s;
-    const real cbi = -eg.kb[i] - real(2.0) * a_b * inv_s;
-    const real cnj = -eg.kn[j] + real(2.0) * b_n * inv_s;
-    const real cbj = -eg.kb[j] + real(2.0) * b_b * inv_s;
-    norm2 += rw.w_sph * real(0.25) *
-             (cni * cni + cbi * cbi + cnj * cnj + cbj * cbj);
-  }
+  int q = 1;
+  real xi[3]{}, qw[3]{};
+  leaf_gl_quad_rule(leaf_quad_pts, q, xi, qw);
 
-  const real base = std::max(norm2, real(0.0)) + real(1e-30);
-  return scale_w * wi * wj * std::pow(base, hp);
+  const vec3 ei = wi * Ti;
+  const vec3 ej = wj * Tj;
+  const vec3 &mi = eg.m[i];
+  const vec3 &mj = eg.m[j];
+
+  real E_pair = real(0.0);
+  for (int qa = 0; qa < q; ++qa) {
+    const vec3 pi = (xi[qa] == real(0.0)) ? mi : vec3(mi + xi[qa] * ei);
+    for (int qb = 0; qb < q; ++qb) {
+      const vec3 pj = (xi[qb] == real(0.0)) ? mj : vec3(mj + xi[qb] * ej);
+      const vec3 r = pi - pj;
+      const real r2 = r.squaredNorm();
+      const real s = std::max(r2 + eps2, real(1e-30));
+      const real inv_s = real(1.0) / s;
+      const real inv_s2 = inv_s * inv_s;
+
+      const real a_T = Ti.dot(r);
+      const real b_T = Tj.dot(r);
+      const real a_n = ni.dot(r);
+      const real b_n = nj.dot(r);
+      const real a_b = bi.dot(r);
+      const real b_b = bj.dot(r);
+
+      real norm2 = real(0.0);
+      if (rw.w_mob != real(0.0)) {
+        const real N_Q =
+            real(0.25) * ((real(3.0) + c_T - c_n - c_b) * r2 -
+                          real(2.0) * a_T * b_T + real(2.0) * a_n * b_n +
+                          real(2.0) * a_b * b_b);
+        norm2 += rw.w_mob * std::max(N_Q, real(0.0)) * inv_s2;
+      }
+      if (rw.w_tp != real(0.0)) {
+        const real N_T = std::max(r2 - a_T * a_T, real(0.0));
+        norm2 += rw.w_tp * N_T * inv_s2;
+      }
+      if (rw.w_plucker != real(0.0)) {
+        const real raw_Kn =
+            (real(1.0) - c_n) * inv_s + real(2.0) * a_n * b_n * inv_s2;
+        const real raw_Kb =
+            (real(1.0) - c_b) * inv_s + real(2.0) * a_b * b_b * inv_s2;
+        norm2 += rw.w_plucker *
+                 (std::max(raw_Kn, real(0.0)) + std::max(raw_Kb, real(0.0)));
+      }
+      if (rw.w_sph != real(0.0)) {
+        const real cni = -kni - real(2.0) * a_n * inv_s;
+        const real cbi = -kbi - real(2.0) * a_b * inv_s;
+        const real cnj = -knj + real(2.0) * b_n * inv_s;
+        const real cbj = -kbj + real(2.0) * b_b * inv_s;
+        norm2 += rw.w_sph * real(0.25) *
+                 (cni * cni + cbi * cbi + cnj * cnj + cbj * cbj);
+      }
+
+      const real base = std::max(norm2, real(0.0)) + real(1e-30);
+      const real q_scale = scale_w * qw[qa] * qw[qb];
+      E_pair += q_scale * wi * wj * std::pow(base, hp);
+    }
+  }
+  return E_pair;
 }
 
 inline real eval_pair_grad(
     const conformal_edge_geom &eg, const conformal_resolved_weights &rw,
-    size_t i, size_t j, real eps2, real hp, real scale_w, grad_accum &acc) {
+    size_t i, size_t j, real eps2, real hp, real scale_w, grad_accum &acc,
+    int leaf_quad_pts = 1) {
   const real wi = eg.w[i];
   const real wj = eg.w[j];
   if (!(wi > real(0)) || !(wj > real(0)))
     return real(0);
-
-  const vec3 r = eg.m[i] - eg.m[j];
-  const real r2 = r.squaredNorm();
-  const real s = std::max(r2 + eps2, real(1e-30));
-  const real inv_s = real(1.0) / s;
-  const real inv_s2 = inv_s * inv_s;
 
   const vec3 &Ti = eg.T[i];
   const vec3 &Tj = eg.T[j];
@@ -700,135 +756,179 @@ inline real eval_pair_grad(
   const vec3 &bi = eg.b_vec[i];
   const vec3 &bj = eg.b_vec[j];
 
-  const real a_T = Ti.dot(r);
-  const real b_T = Tj.dot(r);
   const real c_T = Ti.dot(Tj);
-  const real a_n = ni.dot(r);
-  const real b_n = nj.dot(r);
   const real c_n = ni.dot(nj);
-  const real a_b = bi.dot(r);
-  const real b_b = bj.dot(r);
   const real c_b = bi.dot(bj);
+  const real kni = eg.kn[i];
+  const real kbi = eg.kb[i];
+  const real knj = eg.kn[j];
+  const real kbj = eg.kb[j];
 
-  real norm2 = real(0.0);
-  real fQ = real(0.0), fT = real(0.0);
-  real mKn = real(0.0), mKb = real(0.0);
-  real cni = real(0.0), cbi = real(0.0), cnj = real(0.0), cbj = real(0.0);
+  int q = 1;
+  real xi[3]{}, qw[3]{};
+  leaf_gl_quad_rule(leaf_quad_pts, q, xi, qw);
 
-  if (rw.w_mob != real(0.0)) {
-    const real N_Q =
-        real(0.25) * ((real(3.0) + c_T - c_n - c_b) * r2 -
-                      real(2.0) * a_T * b_T + real(2.0) * a_n * b_n +
-                      real(2.0) * a_b * b_b);
-    if (N_Q > real(0.0)) {
-      norm2 += rw.w_mob * N_Q * inv_s2;
-      fQ = rw.w_mob;
+  const vec3 ei = wi * Ti;
+  const vec3 ej = wj * Tj;
+  const vec3 &mi = eg.m[i];
+  const vec3 &mj = eg.m[j];
+
+  real E_pair_sum = real(0.0);
+  for (int qa = 0; qa < q; ++qa) {
+    const real xi_a = xi[qa];
+    const vec3 pi = (xi_a == real(0.0)) ? mi : vec3(mi + xi_a * ei);
+    for (int qb = 0; qb < q; ++qb) {
+      const real xi_b = xi[qb];
+      const vec3 pj = (xi_b == real(0.0)) ? mj : vec3(mj + xi_b * ej);
+      const vec3 r = pi - pj;
+      const real r2 = r.squaredNorm();
+      const real s = std::max(r2 + eps2, real(1e-30));
+      const real inv_s = real(1.0) / s;
+      const real inv_s2 = inv_s * inv_s;
+
+      const real a_T = Ti.dot(r);
+      const real b_T = Tj.dot(r);
+      const real a_n = ni.dot(r);
+      const real b_n = nj.dot(r);
+      const real a_b = bi.dot(r);
+      const real b_b = bj.dot(r);
+
+      real norm2 = real(0.0);
+      real fQ = real(0.0), fT = real(0.0);
+      real mKn = real(0.0), mKb = real(0.0);
+      real cni = real(0.0), cbi = real(0.0), cnj = real(0.0), cbj = real(0.0);
+      real N_Q_pos = real(0.0), N_T_pos = real(0.0);
+
+      if (rw.w_mob != real(0.0)) {
+        const real N_Q =
+            real(0.25) * ((real(3.0) + c_T - c_n - c_b) * r2 -
+                          real(2.0) * a_T * b_T + real(2.0) * a_n * b_n +
+                          real(2.0) * a_b * b_b);
+        if (N_Q > real(0.0)) {
+          N_Q_pos = N_Q;
+          norm2 += rw.w_mob * N_Q * inv_s2;
+          fQ = rw.w_mob;
+        }
+      }
+      if (rw.w_tp != real(0.0)) {
+        const real N_T = r2 - a_T * a_T;
+        if (N_T > real(0.0)) {
+          N_T_pos = N_T;
+          norm2 += rw.w_tp * N_T * inv_s2;
+          fT = rw.w_tp;
+        }
+      }
+      const real raw_Kn =
+          (real(1.0) - c_n) * inv_s + real(2.0) * a_n * b_n * inv_s2;
+      const real raw_Kb =
+          (real(1.0) - c_b) * inv_s + real(2.0) * a_b * b_b * inv_s2;
+      if (rw.w_plucker != real(0.0)) {
+        if (raw_Kn > real(0.0)) {
+          norm2 += rw.w_plucker * raw_Kn;
+          mKn = rw.w_plucker;
+        }
+        if (raw_Kb > real(0.0)) {
+          norm2 += rw.w_plucker * raw_Kb;
+          mKb = rw.w_plucker;
+        }
+      }
+      if (rw.w_sph != real(0.0)) {
+        cni = -kni - real(2.0) * a_n * inv_s;
+        cbi = -kbi - real(2.0) * a_b * inv_s;
+        cnj = -knj + real(2.0) * b_n * inv_s;
+        cbj = -kbj + real(2.0) * b_b * inv_s;
+        norm2 += rw.w_sph * real(0.25) *
+                 (cni * cni + cbi * cbi + cnj * cnj + cbj * cbj);
+      }
+
+      const real q_scale = scale_w * qw[qa] * qw[qb];
+      const real base = std::max(norm2, real(0.0)) + real(1e-30);
+      const real ker = q_scale * std::pow(base, hp);
+      const real E_ab = wi * wj * ker;
+      E_pair_sum += E_ab;
+      const real d_norm2 =
+          wi * wj * q_scale * (hp * std::pow(base, hp - real(1.0)));
+
+      acc.g_w[i] += wj * ker;
+      acc.g_w[j] += wi * ker;
+
+      const real dn_dN = d_norm2 * inv_s2;
+      const real norm2_qt = (fQ * N_Q_pos + fT * N_T_pos) * inv_s2;
+
+      real dn_dr2 = (-real(2.0) * d_norm2 * norm2_qt * inv_s) +
+                    dn_dN * (fT + fQ * real(0.25) * (real(3.0) + c_T - c_n - c_b));
+      const real dn_daT = dn_dN * (-real(2.0) * fT * a_T - real(0.5) * fQ * b_T);
+      const real dn_dbT = dn_dN * (-real(0.5) * fQ * a_T);
+      const real dn_dcT = dn_dN * (real(0.25) * fQ * r2);
+
+      real dn_dan = dn_dN * (real(0.5) * fQ * b_n);
+      real dn_dbn = dn_dN * (real(0.5) * fQ * a_n);
+      real dn_dcn = dn_dN * (-real(0.25) * fQ * r2);
+
+      real dn_dab = dn_dN * (real(0.5) * fQ * b_b);
+      real dn_dbb = dn_dN * (real(0.5) * fQ * a_b);
+      real dn_dcb = dn_dN * (-real(0.25) * fQ * r2);
+
+      if (mKn != real(0.0)) {
+        const real gKn = d_norm2 * mKn;
+        dn_dr2 += gKn * (-(real(1.0) - c_n) * inv_s2 -
+                         real(4.0) * a_n * b_n * inv_s * inv_s2);
+        dn_dan += gKn * (real(2.0) * b_n * inv_s2);
+        dn_dbn += gKn * (real(2.0) * a_n * inv_s2);
+        dn_dcn += gKn * (-inv_s);
+      }
+      if (mKb != real(0.0)) {
+        const real gKb = d_norm2 * mKb;
+        dn_dr2 += gKb * (-(real(1.0) - c_b) * inv_s2 -
+                         real(4.0) * a_b * b_b * inv_s * inv_s2);
+        dn_dab += gKb * (real(2.0) * b_b * inv_s2);
+        dn_dbb += gKb * (real(2.0) * a_b * inv_s2);
+        dn_dcb += gKb * (-inv_s);
+      }
+      if (rw.w_sph != real(0.0)) {
+        const real ws = real(0.5) * rw.w_sph * d_norm2;
+        const real gcni = ws * cni;
+        const real gcbi = ws * cbi;
+        const real gcnj = ws * cnj;
+        const real gcbj = ws * cbj;
+        dn_dr2 += gcni * (real(2.0) * a_n * inv_s2) +
+                  gcbi * (real(2.0) * a_b * inv_s2) +
+                  gcnj * (-real(2.0) * b_n * inv_s2) +
+                  gcbj * (-real(2.0) * b_b * inv_s2);
+        dn_dan += gcni * (-real(2.0) * inv_s);
+        dn_dab += gcbi * (-real(2.0) * inv_s);
+        dn_dbn += gcnj * (real(2.0) * inv_s);
+        dn_dbb += gcbj * (real(2.0) * inv_s);
+        if (rw.use_kappa) {
+          acc.g_kn[i] -= gcni;
+          acc.g_kb[i] -= gcbi;
+          acc.g_kn[j] -= gcnj;
+          acc.g_kb[j] -= gcbj;
+        }
+      }
+
+      const vec3 g_r = real(2.0) * dn_dr2 * r + dn_daT * Ti + dn_dbT * Tj +
+                       dn_dan * ni + dn_dbn * nj + dn_dab * bi + dn_dbb * bj;
+      acc.g_m[i] += g_r;
+      acc.g_m[j] -= g_r;
+      if (xi_a != real(0.0)) {
+        acc.g_w[i] += xi_a * g_r.dot(Ti);
+        acc.g_T[i] += (xi_a * wi) * g_r;
+      }
+      if (xi_b != real(0.0)) {
+        acc.g_w[j] -= xi_b * g_r.dot(Tj);
+        acc.g_T[j] -= (xi_b * wj) * g_r;
+      }
+
+      acc.g_T[i] += dn_daT * r + dn_dcT * Tj;
+      acc.g_T[j] += dn_dbT * r + dn_dcT * Ti;
+      acc.g_n[i] += dn_dan * r + dn_dcn * nj;
+      acc.g_n[j] += dn_dbn * r + dn_dcn * ni;
+      acc.g_b[i] += dn_dab * r + dn_dcb * bj;
+      acc.g_b[j] += dn_dbb * r + dn_dcb * bi;
     }
   }
-  if (rw.w_tp != real(0.0)) {
-    const real N_T = r2 - a_T * a_T;
-    if (N_T > real(0.0)) {
-      norm2 += rw.w_tp * N_T * inv_s2;
-      fT = rw.w_tp;
-    }
-  }
-  const real raw_Kn = (real(1.0) - c_n) * inv_s + real(2.0) * a_n * b_n * inv_s2;
-  const real raw_Kb = (real(1.0) - c_b) * inv_s + real(2.0) * a_b * b_b * inv_s2;
-  if (rw.w_plucker != real(0.0)) {
-    if (raw_Kn > real(0.0)) {
-      norm2 += rw.w_plucker * raw_Kn;
-      mKn = rw.w_plucker;
-    }
-    if (raw_Kb > real(0.0)) {
-      norm2 += rw.w_plucker * raw_Kb;
-      mKb = rw.w_plucker;
-    }
-  }
-  if (rw.w_sph != real(0.0)) {
-    cni = -eg.kn[i] - real(2.0) * a_n * inv_s;
-    cbi = -eg.kb[i] - real(2.0) * a_b * inv_s;
-    cnj = -eg.kn[j] + real(2.0) * b_n * inv_s;
-    cbj = -eg.kb[j] + real(2.0) * b_b * inv_s;
-    norm2 += rw.w_sph * real(0.25) *
-             (cni * cni + cbi * cbi + cnj * cnj + cbj * cbj);
-  }
-
-  const real base = std::max(norm2, real(0.0)) + real(1e-30);
-  const real ker = scale_w * std::pow(base, hp);
-  const real E_pair = wi * wj * ker;
-  const real d_norm2 = wi * wj * scale_w * (hp * std::pow(base, hp - real(1.0)));
-
-  acc.g_w[i] += wj * ker;
-  acc.g_w[j] += wi * ker;
-
-  const real dn_dN = d_norm2 * inv_s2;
-  const real norm2_qt =
-      (rw.w_mob > real(0) ? fQ * std::max(real(0.25) * ((real(3.0) + c_T - c_n - c_b) * r2 - real(2.0) * a_T * b_T + real(2.0) * a_n * b_n + real(2.0) * a_b * b_b), real(0.0)) * inv_s2 : real(0)) +
-      (rw.w_tp > real(0) ? fT * std::max(r2 - a_T * a_T, real(0.0)) * inv_s2 : real(0));
-
-  real dn_dr2 = (-real(2.0) * d_norm2 * norm2_qt * inv_s) +
-                dn_dN * (fT + fQ * real(0.25) * (real(3.0) + c_T - c_n - c_b));
-  const real dn_daT = dn_dN * (-real(2.0) * fT * a_T - real(0.5) * fQ * b_T);
-  const real dn_dbT = dn_dN * (-real(0.5) * fQ * a_T);
-  const real dn_dcT = dn_dN * (real(0.25) * fQ * r2);
-
-  real dn_dan = dn_dN * (real(0.5) * fQ * b_n);
-  real dn_dbn = dn_dN * (real(0.5) * fQ * a_n);
-  real dn_dcn = dn_dN * (-real(0.25) * fQ * r2);
-
-  real dn_dab = dn_dN * (real(0.5) * fQ * b_b);
-  real dn_dbb = dn_dN * (real(0.5) * fQ * a_b);
-  real dn_dcb = dn_dN * (-real(0.25) * fQ * r2);
-
-  if (mKn != real(0.0)) {
-    const real gKn = d_norm2 * mKn;
-    dn_dr2 += gKn * (-(real(1.0) - c_n) * inv_s2 - real(4.0) * a_n * b_n * inv_s * inv_s2);
-    dn_dan += gKn * (real(2.0) * b_n * inv_s2);
-    dn_dbn += gKn * (real(2.0) * a_n * inv_s2);
-    dn_dcn += gKn * (-inv_s);
-  }
-  if (mKb != real(0.0)) {
-    const real gKb = d_norm2 * mKb;
-    dn_dr2 += gKb * (-(real(1.0) - c_b) * inv_s2 - real(4.0) * a_b * b_b * inv_s * inv_s2);
-    dn_dab += gKb * (real(2.0) * b_b * inv_s2);
-    dn_dbb += gKb * (real(2.0) * a_b * inv_s2);
-    dn_dcb += gKb * (-inv_s);
-  }
-  if (rw.w_sph != real(0.0)) {
-    const real ws = real(0.5) * rw.w_sph * d_norm2;
-    const real gcni = ws * cni;
-    const real gcbi = ws * cbi;
-    const real gcnj = ws * cnj;
-    const real gcbj = ws * cbj;
-    dn_dr2 += gcni * (real(2.0) * a_n * inv_s2) +
-              gcbi * (real(2.0) * a_b * inv_s2) +
-              gcnj * (-real(2.0) * b_n * inv_s2) +
-              gcbj * (-real(2.0) * b_b * inv_s2);
-    dn_dan += gcni * (-real(2.0) * inv_s);
-    dn_dab += gcbi * (-real(2.0) * inv_s);
-    dn_dbn += gcnj * (real(2.0) * inv_s);
-    dn_dbb += gcbj * (real(2.0) * inv_s);
-    if (rw.use_kappa) {
-      acc.g_kn[i] -= gcni;
-      acc.g_kb[i] -= gcbi;
-      acc.g_kn[j] -= gcnj;
-      acc.g_kb[j] -= gcbj;
-    }
-  }
-
-  const vec3 g_r = real(2.0) * dn_dr2 * r + dn_daT * Ti + dn_dbT * Tj +
-                   dn_dan * ni + dn_dbn * nj + dn_dab * bi + dn_dbb * bj;
-  acc.g_m[i] += g_r;
-  acc.g_m[j] -= g_r;
-
-  acc.g_T[i] += dn_daT * r + dn_dcT * Tj;
-  acc.g_T[j] += dn_dbT * r + dn_dcT * Ti;
-  acc.g_n[i] += dn_dan * r + dn_dcn * nj;
-  acc.g_n[j] += dn_dbn * r + dn_dcn * ni;
-  acc.g_b[i] += dn_dab * r + dn_dcb * bj;
-  acc.g_b[j] += dn_dbb * r + dn_dcb * bi;
-
-  return E_pair;
+  return E_pair_sum;
 }
 
 inline real eval_cluster_energy_only(
@@ -1196,6 +1296,67 @@ inline void distribute_bh_adjoints(
   }
 }
 
+inline real total_curve_length(const conformal_edge_geom &eg) {
+  real L = real(0.0);
+  for (int i = 0; i < eg.n; ++i)
+    L += eg.w[static_cast<size_t>(i)];
+  return L;
+}
+
+inline real add_der_elastic_energy(const conformal_edge_geom &eg, real w_e,
+                                   real delta, grad_accum *acc_opt) {
+  if (!(w_e > real(0.0)))
+    return real(0.0);
+  const int n = eg.n;
+  const int ncomp = eg.comps.count();
+  const real d_safe = std::max(delta, real(1e-12));
+  real E_el = real(0.0);
+
+  for (int c = 0; c < ncomp; ++c) {
+    const auto [c0, c1] = eg.comps.range(c, n);
+    if (c1 - c0 < 3)
+      continue;
+    real Lc = real(0.0);
+    for (int i = c0; i < c1; ++i)
+      Lc += eg.w[static_cast<size_t>(i)];
+    if (!(Lc > real(1e-15)))
+      continue;
+
+    real Bc = real(0.0);
+    for (int i = c0; i < c1; ++i) {
+      const size_t si = static_cast<size_t>(i);
+      const size_t pi = static_cast<size_t>(eg.prv[si]);
+      const real lbar =
+          std::max(real(0.5) * (eg.w[pi] + eg.w[si]), real(1e-15));
+      const real ci = eg.T[pi].dot(eg.T[si]);
+      const real di = std::max(real(1.0) + ci + d_safe, real(1e-12));
+      Bc += (real(4.0) / lbar) * (real(1.0) - ci) / di;
+    }
+    E_el += w_e * Lc * Bc;
+
+    if (acc_opt != nullptr) {
+      for (int i = c0; i < c1; ++i) {
+        const size_t si = static_cast<size_t>(i);
+        const size_t pi = static_cast<size_t>(eg.prv[si]);
+        const real lbar =
+            std::max(real(0.5) * (eg.w[pi] + eg.w[si]), real(1e-15));
+        const real ci = eg.T[pi].dot(eg.T[si]);
+        const real di = std::max(real(1.0) + ci + d_safe, real(1e-12));
+        const real fi = (real(4.0) / lbar) * (real(1.0) - ci) / di;
+        const real df_dlbar = -fi / lbar;
+        const real df_dc =
+            -(real(4.0) / lbar) * (real(2.0) + d_safe) / (di * di);
+
+        acc_opt->g_w[si] += w_e * Bc + real(0.5) * w_e * Lc * df_dlbar;
+        acc_opt->g_w[pi] += real(0.5) * w_e * Lc * df_dlbar;
+        acc_opt->g_T[si] += (w_e * Lc * df_dc) * eg.T[pi];
+        acc_opt->g_T[pi] += (w_e * Lc * df_dc) * eg.T[si];
+      }
+    }
+  }
+  return E_el;
+}
+
 } // namespace detail_cu
 
 inline real eval_conformal_unified_energy(
@@ -1206,7 +1367,14 @@ inline real eval_conformal_unified_energy(
   const conformal_resolved_weights rw = resolve_conformal_weights(cfg);
   const real eps2 = cfg.eps * cfg.eps;
   const real hp = real(0.5) * cfg.p;
-  const real scale_w = cfg.w;
+  const real L = detail_cu::total_curve_length(eg);
+  const real gamma = cfg.w_scale_inv * (cfg.p - real(2.0));
+  const real len_scale = (gamma != real(0.0) && L > real(1e-15))
+                             ? std::pow(L, gamma)
+                             : real(1.0);
+  const real scale_w = cfg.w * len_scale;
+  const real E_el = detail_cu::add_der_elastic_energy(
+      eg, cfg.w * cfg.w_elastic, cfg.elastic_delta, nullptr);
 
   if (cfg.bh_eps <= real(0.0) || n <= 24) {
     real E_tot = real(0.0);
@@ -1220,11 +1388,11 @@ inline real eval_conformal_unified_energy(
           continue;
         E_i += detail_cu::eval_pair_energy_only(
             eg, rw, static_cast<size_t>(i), static_cast<size_t>(j), eps2, hp,
-            scale_w);
+            scale_w, cfg.leaf_quad_pts);
       }
       E_tot += E_i;
     }
-    return E_tot;
+    return E_tot + E_el;
   }
 
   position_bvh bvh;
@@ -1232,7 +1400,7 @@ inline real eval_conformal_unified_energy(
   const detail_cu::bh_moments bm = detail_cu::build_bh_moments(
       eg, bvh, rw.w_sph != real(0.0), cfg.cone_eps);
   if (bm.ni <= 0)
-    return real(0.0);
+    return E_el;
 
   real E_tot = real(0.0);
 #ifdef _OPENMP
@@ -1257,7 +1425,7 @@ inline real eval_conformal_unified_energy(
         if (!eg.comps.same_comp_skip(i, j, n, cfg.skip_adjacent)) {
           E_i += detail_cu::eval_pair_energy_only(
               eg, rw, static_cast<size_t>(i), static_cast<size_t>(j), eps2, hp,
-              scale_w);
+              scale_w, cfg.leaf_quad_pts);
         }
         continue;
       }
@@ -1276,7 +1444,7 @@ inline real eval_conformal_unified_energy(
     }
     E_tot += E_i;
   }
-  return E_tot;
+  return E_tot + E_el;
 }
 
 inline real eval_conformal_unified_energy(
@@ -1303,7 +1471,12 @@ inline conformal_energy_result eval_conformal_unified_energy_and_grad(
   const conformal_resolved_weights rw = resolve_conformal_weights(cfg);
   const real eps2 = cfg.eps * cfg.eps;
   const real hp = real(0.5) * cfg.p;
-  const real scale_w = cfg.w;
+  const real L = detail_cu::total_curve_length(eg);
+  const real gamma = cfg.w_scale_inv * (cfg.p - real(2.0));
+  const real len_scale = (gamma != real(0.0) && L > real(1e-15))
+                             ? std::pow(L, gamma)
+                             : real(1.0);
+  const real scale_w = cfg.w * len_scale;
 
   detail_cu::grad_accum acc;
   acc.init(n);
@@ -1326,7 +1499,7 @@ inline conformal_energy_result eval_conformal_unified_energy_and_grad(
             continue;
           E_i += detail_cu::eval_pair_grad(
               eg, rw, static_cast<size_t>(i), static_cast<size_t>(j), eps2, hp,
-              scale_w, local);
+              scale_w, local, cfg.leaf_quad_pts);
         }
         E_tot += E_i;
       }
@@ -1344,78 +1517,85 @@ inline conformal_energy_result eval_conformal_unified_energy_and_grad(
     const bool with_sph = (rw.w_sph != real(0.0));
     const detail_cu::bh_moments bm =
         detail_cu::build_bh_moments(eg, bvh, with_sph, cfg.cone_eps);
-    if (bm.ni <= 0)
-      return out;
-
-    detail_cu::bh_adjoints adj;
-    adj.init(bm.ni, with_sph);
-    real E_tot = real(0.0);
+    if (bm.ni > 0) {
+      detail_cu::bh_adjoints adj;
+      adj.init(bm.ni, with_sph);
+      real E_tot = real(0.0);
 
 #ifdef _OPENMP
 #pragma omp parallel reduction(+ : E_tot) if (n > 64)
 #endif
-    {
-      detail_cu::grad_accum local_acc;
-      local_acc.init(n);
-      detail_cu::bh_adjoints local_adj;
-      local_adj.init(bm.ni, with_sph);
-      struct stack_item {
-        bool is_leaf;
-        index_t id;
-      };
-      std::vector<stack_item> stack;
-      stack.reserve(64);
+      {
+        detail_cu::grad_accum local_acc;
+        local_acc.init(n);
+        detail_cu::bh_adjoints local_adj;
+        local_adj.init(bm.ni, with_sph);
+        struct stack_item {
+          bool is_leaf;
+          index_t id;
+        };
+        std::vector<stack_item> stack;
+        stack.reserve(64);
 
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic, 16)
 #endif
-      for (int i = 0; i < n; ++i) {
-        stack.clear();
-        stack.push_back({false, 0});
-        const vec3 &mi = eg.m[static_cast<size_t>(i)];
-        real E_i = real(0.0);
+        for (int i = 0; i < n; ++i) {
+          stack.clear();
+          stack.push_back({false, 0});
+          const vec3 &mi = eg.m[static_cast<size_t>(i)];
+          real E_i = real(0.0);
 
-        while (!stack.empty()) {
-          const stack_item it = stack.back();
-          stack.pop_back();
-          if (it.is_leaf) {
-            const int j = bvh.get_index(static_cast<size_t>(it.id));
-            if (!eg.comps.same_comp_skip(i, j, n, cfg.skip_adjacent)) {
-              E_i += detail_cu::eval_pair_grad(
-                  eg, rw, static_cast<size_t>(i), static_cast<size_t>(j), eps2,
-                  hp, scale_w, local_acc);
+          while (!stack.empty()) {
+            const stack_item it = stack.back();
+            stack.pop_back();
+            if (it.is_leaf) {
+              const int j = bvh.get_index(static_cast<size_t>(it.id));
+              if (!eg.comps.same_comp_skip(i, j, n, cfg.skip_adjacent)) {
+                E_i += detail_cu::eval_pair_grad(
+                    eg, rw, static_cast<size_t>(i), static_cast<size_t>(j),
+                    eps2, hp, scale_w, local_acc, cfg.leaf_quad_pts);
+              }
+              continue;
             }
-            continue;
+            const size_t uid = static_cast<size_t>(it.id);
+            if (bm.cone_ok[uid] && bvh.mac(it.id, mi, cfg.bh_eps) &&
+                !detail_cu::node_contains_skip_neighbor(eg, bvh, it.id, i,
+                                                        cfg.skip_adjacent)) {
+              E_i += detail_cu::eval_cluster_grad(
+                  eg, rw, bm, static_cast<size_t>(i), uid, eps2, hp, scale_w,
+                  local_acc, local_adj);
+              continue;
+            }
+            const auto &node = bvh.internal_nodes_[uid];
+            const index_t split = node.split;
+            stack.push_back({split == node.start, split});
+            stack.push_back({split + 1 == node.end, split + 1});
           }
-          const size_t uid = static_cast<size_t>(it.id);
-          if (bm.cone_ok[uid] && bvh.mac(it.id, mi, cfg.bh_eps) &&
-              !detail_cu::node_contains_skip_neighbor(eg, bvh, it.id, i,
-                                                      cfg.skip_adjacent)) {
-            E_i += detail_cu::eval_cluster_grad(
-                eg, rw, bm, static_cast<size_t>(i), uid, eps2, hp, scale_w,
-                local_acc, local_adj);
-            continue;
-          }
-          const auto &node = bvh.internal_nodes_[uid];
-          const index_t split = node.split;
-          stack.push_back({split == node.start, split});
-          stack.push_back({split + 1 == node.end, split + 1});
+          E_tot += E_i;
         }
-        E_tot += E_i;
-      }
 
 #ifdef _OPENMP
 #pragma omp critical
 #endif
-      {
-        acc.add_assign(local_acc);
-        adj.add_assign(local_adj);
+        {
+          acc.add_assign(local_acc);
+          adj.add_assign(local_adj);
+        }
       }
-    }
 
-    detail_cu::distribute_bh_adjoints(eg, rw, bvh, adj, acc);
-    out.E = E_tot;
+      detail_cu::distribute_bh_adjoints(eg, rw, bvh, adj, acc);
+      out.E = E_tot;
+    }
   }
+
+  if (gamma != real(0.0) && L > real(1e-15) && out.E != real(0.0)) {
+    const real dL_coeff = (gamma / L) * out.E;
+    for (int i = 0; i < n; ++i)
+      acc.g_w[static_cast<size_t>(i)] += dL_coeff;
+  }
+  out.E += detail_cu::add_der_elastic_energy(eg, cfg.w * cfg.w_elastic,
+                                             cfg.elastic_delta, &acc);
 
   std::vector<vec3> g_kvec;
   const std::vector<vec3> *g_kvec_ptr = nullptr;

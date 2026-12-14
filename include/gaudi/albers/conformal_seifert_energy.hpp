@@ -364,23 +364,23 @@ struct conformal_seifert_tree {
       lTT[k] = wk * (T[prim] * T[prim].transpose());
       lprim[k] = static_cast<int>(prim);
     }
-    T_sum = arp::build_pyramid(
+    T_sum = build_radix_pyramid(
         lT, tree.internal_nodes_, tree.leaf_nodes_,
         [](const vec3 &a, const vec3 &b) -> vec3 { return a + b; },
         vec3::Zero());
-    n_sum = arp::build_pyramid(
+    n_sum = build_radix_pyramid(
         ln, tree.internal_nodes_, tree.leaf_nodes_,
         [](const vec3 &a, const vec3 &b) -> vec3 { return a + b; },
         vec3::Zero());
-    TT_sum = arp::build_pyramid(
+    TT_sum = build_radix_pyramid(
         lTT, tree.internal_nodes_, tree.leaf_nodes_,
         [](const mat3 &a, const mat3 &b) -> mat3 { return a + b; },
         mat3::Zero());
-    prim_min = arp::build_pyramid(
+    prim_min = build_radix_pyramid(
         lprim, tree.internal_nodes_, tree.leaf_nodes_,
         [](int a, int b) -> int { return std::min(a, b); },
         std::numeric_limits<int>::max());
-    prim_max = arp::build_pyramid(
+    prim_max = build_radix_pyramid(
         lprim, tree.internal_nodes_, tree.leaf_nodes_,
         [](int a, int b) -> int { return std::max(a, b); },
         std::numeric_limits<int>::min());

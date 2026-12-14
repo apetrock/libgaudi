@@ -1,12 +1,10 @@
 #include <Eigen/Dense>
 #include <Eigen/Eigenvalues>
 
-#include "gaudi/arp/arp.h"
-
+#include "gaudi/asawa/spatial_index.hpp"
 #include "gaudi/common.h"
+#include "gaudi/geometry_logger.hpp"
 #include "gaudi/vec_addendum.h"
-
-//#include "GaudiGraphics/geometry_logger.h"
 
 #include "../datums.hpp"
 
@@ -26,10 +24,6 @@
 #include <memory>
 #include <type_traits>
 #include <vector>
-
-#include "gaudi/arp/hash_tree.hpp"
-#include "gaudi/arp/aabb.hpp"
-#include "gaudi/arp/simplex_set.hpp"
 
 #ifndef __ASAWA_DYNAMIC_SHELL__
 #define __ASAWA_DYNAMIC_SHELL__
@@ -79,6 +73,28 @@ real dist_line_line_cen(shell &M, CornerId cA0, CornerId cB0,
   real d0 = (0.5 * (xA1 + xA0) - 0.5 * (xB1 + xB0)).norm();
   return d0;
 };
+
+inline real pnt_tri_min(const index_t &idT,
+                        const std::vector<index_t> &t_inds,
+                        const std::vector<vec3> &t_x,
+                        const index_t &idS,
+                        const std::vector<index_t> &s_inds,
+                        const std::vector<vec3> &s_x) {
+  const index_t vT0 = t_inds[idT];
+  const index_t vS0 = s_inds[3 * idS + 0];
+  const index_t vS1 = s_inds[3 * idS + 1];
+  const index_t vS2 = s_inds[3 * idS + 2];
+  if (vT0 == vS0 || vT0 == vS1 || vT0 == vS2)
+    return std::numeric_limits<real>::max();
+
+  const vec3 &x0 = t_x[vT0];
+  const vec3 &xt0 = s_x[vS0];
+  const vec3 &xt1 = s_x[vS1];
+  const vec3 &xt2 = s_x[vS2];
+
+  const std::array<real, 4> cp = va::closest_point({xt0, xt1, xt2}, x0);
+  return cp[0];
+}
 
 struct segment_proximity_result {
   real distance = std::numeric_limits<real>::max();
@@ -580,11 +596,18 @@ public:
   template <typename A> using edge_slice = slice<2, A>;
   template <typename A> using point_slice = slice<1, A>;
 
-  static ptr create(shell::ptr M, real Cc, real Cs, real Cm) {
-    return std::make_shared<dynamic>(M, Cc, Cs, Cm);
+  static ptr create(shell::ptr M, real Cc, real Cs, real Cm,
+                    proximity_index::ptr edge_index = nullptr,
+                    proximity_index::ptr face_index = nullptr) {
+    return std::make_shared<dynamic>(M, Cc, Cs, Cm, std::move(edge_index),
+                                     std::move(face_index));
   }
 
-  dynamic(shell::ptr M, real Cc, real Cs, real Cm) : __M(M) {
+  dynamic(shell::ptr M, real Cc, real Cs, real Cm,
+          proximity_index::ptr edge_index = nullptr,
+          proximity_index::ptr face_index = nullptr)
+      : __M(M), edge_index_(std::move(edge_index)),
+        face_index_(std::move(face_index)) {
     _Cc = Cc;
     _Cs = Cs;
     _Cm = Cm;
@@ -595,30 +618,30 @@ public:
     __vdatum_id = __M->insert_datum(vdata);
   };
 
+  void set_spatial_indices(proximity_index::ptr edge_index,
+                           proximity_index::ptr face_index) {
+    edge_index_ = std::move(edge_index);
+    face_index_ = std::move(face_index);
+  }
+
   void set_collapse_threshold(real Cc) { _Cc = Cc; }
   void set_stretch_threshold(real Cs) { _Cs = Cs; }
   void set_bridge_threshold(real Cm) { _Cm = Cm; }
 
-  /// Rebuild edge and face BVH trees from the current vertex positions (call
-  /// once per frame or before collision queries after geometry changes).
+  /// Rebuild edge and face proximity indices from the current vertex positions
+  /// (call once per frame or before collision queries after geometry changes).
   void update_trees() {
     vec3_datum::ptr x_datum =
         static_pointer_cast<vec3_datum>(__M->get_datum(0));
     std::vector<vec3> &x = x_datum->data();
     std::vector<index_t> edge_verts = __M->get_edge_vert_ids();
     std::vector<index_t> face_verts = __M->get_face_vert_ids(true);
-    // simplex_set is only a temporary adapter; bvh_tree copies positions +
-    // adjacency into its own members.
-    arp::simplex_set<2> edge_set(x, edge_verts);
-    arp::simplex_set<3> face_set(x, face_verts);
-    if (!edge_tree_)
-      edge_tree_ = arp::bvh_tree<2>::create(edge_set);
-    else
-      edge_tree_->update(edge_set);
-    if (!face_tree_)
-      face_tree_ = arp::bvh_tree<3>::create(face_set);
-    else
-      face_tree_->update(face_set);
+    if (!edge_index_)
+      edge_index_ = make_default_edge_index();
+    edge_index_->update(x, edge_verts);
+    if (!face_index_)
+      face_index_ = make_default_face_index();
+    face_index_->update(x, face_verts);
   }
 
   /// True if the shell still has at least one live edge (not collapsed to nothing).
@@ -793,7 +816,8 @@ public:
       collected[static_cast<size_t>(e0)] = {c0, -1};
 
       const edge_slice<decltype(edge_view)> edge(edge_view, e0);
-      std::vector<index_t> nbrs = edge_tree_->find_neighbors(edge, tol);
+      std::vector<index_t> nbrs =
+          edge_index_->find_edge_neighbors(edge[0], edge[1], tol);
 
       index_t best_e = -1;
       real best_d = std::numeric_limits<real>::max();
@@ -854,12 +878,13 @@ public:
       collected[static_cast<size_t>(i)] = {iv, -1};
 
       const point_slice<decltype(point_view)> point(point_view, i);
-      std::vector<index_t> nbrs = face_tree_->find_neighbors(point, tol);
+      std::vector<index_t> nbrs =
+          face_index_->find_point_neighbors(point[0], tol);
 
       index_t best_f = -1;
       real best_d = std::numeric_limits<real>::max();
       for (index_t fi : nbrs) {
-        real d = arp::pnt_tri_min(i, verts_t, x_t, fi, face_verts_m, x_m);
+        real d = pnt_tri_min(i, verts_t, x_t, fi, face_verts_m, x_m);
         if (d < tol && d < best_d) {
           best_d = d;
           best_f = fi;
@@ -1576,8 +1601,8 @@ public:
   std::function<void(shell &, const qc_report &)> _qc_handler;
   qc_report _last_qc;
 
-  arp::bvh_tree<2>::ptr edge_tree_;
-  arp::bvh_tree<3>::ptr face_tree_;
+  proximity_index::ptr edge_index_;
+  proximity_index::ptr face_index_;
 };
 
 } // namespace shell

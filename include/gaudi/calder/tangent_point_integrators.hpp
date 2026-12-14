@@ -47,7 +47,7 @@ namespace gaudi
                         const index_t i, const index_t j, const vec3 &pi,
                         const vec3 &pj, const std::vector<calder::datum::ptr> &data,
                         Node_Type node_type,
-                        const arp::edge_cov_tree<2> &) -> vec3 {
+                        const calder::edge_cov_tree &) -> vec3 {
             real wi = w_pov[i];
             vec3 Ti = T_pov[i];
             real wj = get_data<real>(node_type, j, 0, data);
@@ -76,7 +76,7 @@ namespace gaudi
         asawa::rod::rod &R, const std::vector<vec3> &p_pov,
         const std::vector<real> &w_pov, const std::vector<vec3> &T_pov,
         real l0, real p = 3.0, real bh_eps = 0.25,
-        const arp::edge_cov_tree<2> *cov = nullptr, real cone_eps = -1) {
+        const calder::edge_cov_tree *cov = nullptr, real cone_eps = -1) {
       std::vector<real> weights = R.l0();
       std::vector<vec3> Tc = R.N2c();
 
@@ -89,7 +89,7 @@ namespace gaudi
                         const index_t i, const index_t j, const vec3 &pi,
                         const vec3 &pj, const std::vector<calder::datum::ptr> &data,
                         Node_Type node_type,
-                        const arp::edge_cov_tree<2> &) -> vec3 {
+                        const calder::edge_cov_tree &) -> vec3 {
             real wi = w_pov[i];
             vec3 Ti = T_pov[i];
             real wj = get_data<real>(node_type, j, 0, data);
@@ -304,7 +304,7 @@ namespace gaudi
                         const index_t i, const index_t j, const vec3 &pi,
                         const vec3 &pj, const std::vector<calder::datum::ptr> &data,
                         Node_Type node_type,
-                        const arp::edge_cov_tree<2> &) -> vec3 {
+                        const calder::edge_cov_tree &) -> vec3 {
             real wi = w_pov[i];
             vec3 Ti = T_pov[i];
             real wj = get_data<real>(node_type, j, 0, data);
@@ -363,7 +363,7 @@ namespace gaudi
                         const index_t i, const index_t j, const vec3 &pi,
                         const vec3 &pj, const std::vector<calder::datum::ptr> &data,
                         Node_Type node_type,
-                        const arp::edge_cov_tree<2> &) -> real {
+                        const calder::edge_cov_tree &) -> real {
             real wi = w_pov[i];
             vec3 Ti = T_pov[i];
             real wj = get_data<real>(node_type, j, 0, data);
@@ -407,7 +407,7 @@ namespace gaudi
                         const index_t i, const index_t j, const vec3 &pi,
                         const vec3 &pj, const std::vector<calder::datum::ptr> &data,
                         Node_Type node_type,
-                        const arp::edge_cov_tree<2> &) -> real {
+                        const calder::edge_cov_tree &) -> real {
             real wi = w_pov[i];
             vec3 Ti = T_pov[i];
             real wj = get_data<real>(node_type, j, 0, data);
@@ -451,7 +451,7 @@ namespace gaudi
                         const index_t i, const index_t j, const vec3 &pi,
                         const vec3 &pj, const std::vector<calder::datum::ptr> &data,
                         Node_Type node_type,
-                        const arp::edge_cov_tree<2> &) -> real {
+                        const calder::edge_cov_tree &) -> real {
             real wi = w_pov[i];
             vec3 Ti = T_pov[i];
             real wj = get_data<real>(node_type, j, 0, data);

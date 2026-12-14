@@ -9,6 +9,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -17,6 +18,7 @@ namespace windychien {
 
 /// Overloaded DOM knot/link configuration. `name` selects the source:
 /// - `"plain_weave"` / `"plane_weave"` (or `"W(strands,frames)"`): `strands`, `frames`
+/// - `"triangles"` (or `"TR(strands,count[,sign])"`): `strands`, `frames`, `sign`
 /// - `"random"` (or `"R(strands,crossings[,seed])"`): `strands`, `frames`, `seed`
 /// - `"torus"` (or `"T(M,N[,sign])"`): `strands`, `frames`, `sign`
 /// - `"rational"` (or `"M/N"`): `strands` (M), `frames` (N) or `twists = {M, N}`
@@ -125,8 +127,60 @@ inline braid make_plain_weave(int strands, int n_frames,
   return b;
 }
 
+/// Chain `count` alternating cyclic (Borromean) 3-strand triangles across
+/// adjacent triples of rows. Generator parity signs (`odd = +*sgn`, `even = -*sgn`)
+/// ensure every triangle has cyclic rock-paper-scissors dominance (no single
+/// strand over or under both neighbors) and the full word remains globally
+/// alternating across seams.
+/// For `strands == 4`, triangles alternate cleanly between rows (1,2,3) and (2,3,4).
+inline braid make_triangle_braid(int strands, int count, int sign = 1) {
+  if (strands < 3) {
+    throw std::runtime_error("make_triangle_braid: strands >= 3");
+  }
+  if (count < 1) {
+    throw std::runtime_error("make_triangle_braid: count >= 1");
+  }
+  if (sign == 0) {
+    throw std::runtime_error("make_triangle_braid: sign != 0");
+  }
+  const int sgn = (sign > 0) ? 1 : -1;
+  auto gen_sign = [sgn](int g) { return ((g % 2 == 1) ? 1 : -1) * sgn; };
+
+  braid b;
+  b.name =
+      "triangles_" + std::to_string(strands) + "x" + std::to_string(count);
+  b.strands = strands;
+  b.word.reserve(static_cast<size_t>(count) * 3u);
+
+  for (int t = 0; t < count; ++t) {
+    if (strands == 3) {
+      if (t % 2 == 0) {
+        b.word.push_back(gen_sign(1) * 1);
+        b.word.push_back(gen_sign(2) * 2);
+        b.word.push_back(gen_sign(1) * 1);
+      } else {
+        b.word.push_back(gen_sign(2) * 2);
+        b.word.push_back(gen_sign(1) * 1);
+        b.word.push_back(gen_sign(2) * 2);
+      }
+    } else {
+      const int n_triples = strands - 2;
+      const int period = 2 * (n_triples - 1);
+      const int m = t % period;
+      const int r = 1 + ((m < n_triples) ? m : (period - m));
+      b.word.push_back(gen_sign(r) * r);
+      b.word.push_back(gen_sign(r + 1) * (r + 1));
+      b.word.push_back(gen_sign(r) * r);
+    }
+  }
+  validate_braid(b);
+  return b;
+}
+
 /// After the word, pos[s] = row occupied by starting strand s (0-based).
-inline std::vector<int> braid_end_rows(const braid &b) {
+/// If `mobius_close` is true, applies the 0 <-> (n-1) seam reversal at closure.
+inline std::vector<int> braid_end_rows(const braid &b,
+                                       bool mobius_close = false) {
   validate_braid(b);
   std::vector<int> pos(static_cast<size_t>(b.strands));
   for (int s = 0; s < b.strands; ++s) {
@@ -144,7 +198,69 @@ inline std::vector<int> braid_end_rows(const braid &b) {
       }
     }
   }
+  if (mobius_close) {
+    for (int &r : pos) {
+      r = b.strands - 1 - r;
+    }
+  }
   return pos;
+}
+
+/// Append algebraic cyclic strand rotations delta_n^{cyclic_shift} and Garside
+/// half-twists Delta_n^{half_twists} to a braid word before standard closure.
+///   cyclic_shift > 0: right-handed shift i -> (i + 1) mod n via +(n-1)...+1
+///   cyclic_shift < 0: inverse shift      i -> (i - 1) mod n via -1...-(n-1)
+///   half_twists  > 0: right-handed 180° ribbon twist (0 <-> n-1)
+///   half_twists  < 0: left-handed  180° ribbon twist (exact inverse)
+inline braid apply_closure_twist(braid b, int half_twists,
+                                 int cyclic_shift = 0) {
+  validate_braid(b);
+  if (half_twists == 0 && cyclic_shift == 0) {
+    return b;
+  }
+  const int n = b.strands;
+  const bool track_layers = !b.layer_counts.empty();
+  auto push_gen = [&](int g) {
+    b.word.push_back(g);
+    if (track_layers) {
+      b.layer_counts.push_back(1);
+    }
+  };
+
+  if (cyclic_shift > 0) {
+    for (int k = 0; k < cyclic_shift; ++k) {
+      for (int g = n - 1; g >= 1; --g) {
+        push_gen(g);
+      }
+    }
+  } else if (cyclic_shift < 0) {
+    for (int k = 0; k < -cyclic_shift; ++k) {
+      for (int g = 1; g <= n - 1; ++g) {
+        push_gen(-g);
+      }
+    }
+  }
+
+  if (half_twists > 0) {
+    for (int k = 0; k < half_twists; ++k) {
+      for (int m = n - 1; m >= 1; --m) {
+        for (int g = 1; g <= m; ++g) {
+          push_gen(g);
+        }
+      }
+    }
+  } else if (half_twists < 0) {
+    for (int k = 0; k < -half_twists; ++k) {
+      for (int m = 1; m <= n - 1; ++m) {
+        for (int g = m; g >= 1; --g) {
+          push_gen(-g);
+        }
+      }
+    }
+  }
+
+  validate_braid(b);
+  return b;
 }
 
 /// Link components of the closure. Signs do not matter: a generator only swaps
@@ -1241,6 +1357,156 @@ inline std::int64_t braid_determinant(const braid &b) {
     s += ((i & 1) == 0 ? 1 : -1) * delta[i];
   }
   return std::abs(s);
+}
+
+/// Discrete Cromwell grid diagram / arc presentation of a closed braid:
+/// orthogonal corner loops on a size x size grid where every vertical segment
+/// passes OVER every horizontal segment.
+struct arc_grid_diagram {
+  int size = 0;
+  std::vector<std::vector<std::pair<int, int>>> loops;
+};
+
+/// Convert an Artin braid closure into an exact orientation-preserving
+/// Cromwell arc/grid diagram of dimension G x G (G = |word| + 2 * strands).
+inline arc_grid_diagram braid_to_arc_grid_diagram(const braid &b) {
+  validate_braid(b);
+  const int n = b.strands;
+  if (b.word.empty()) {
+    throw std::runtime_error("braid_to_arc_grid_diagram: empty word");
+  }
+
+  std::vector<int> row_order(static_cast<size_t>(n));
+  std::vector<int> init_row(static_cast<size_t>(n));
+  std::vector<int> cur_row(static_cast<size_t>(n));
+  std::vector<int> slot_path(static_cast<size_t>(n));
+  for (int k = 0; k < n; ++k) {
+    row_order[static_cast<size_t>(k)] = k;
+    init_row[static_cast<size_t>(k)] = k;
+    cur_row[static_cast<size_t>(k)] = k;
+    slot_path[static_cast<size_t>(k)] = k;
+  }
+
+  std::vector<std::vector<std::pair<int, int>>> paths(static_cast<size_t>(n));
+  int next_row_id = n;
+  int next_col_id = 1;
+
+  for (int g : b.word) {
+    const int i = std::abs(g) - 1;
+    const int r_lo = cur_row[static_cast<size_t>(i)];
+    const int r_hi = cur_row[static_cast<size_t>(i + 1)];
+    const int x1 = next_col_id++;
+    const int p_lo = slot_path[static_cast<size_t>(i)];
+    const int p_hi = slot_path[static_cast<size_t>(i + 1)];
+
+    std::swap(slot_path[static_cast<size_t>(i)],
+              slot_path[static_cast<size_t>(i + 1)]);
+
+    if (g > 0) {
+      // Lower strand p_lo steps UP & OVER upper strand p_hi at x1; p_hi stays on r_hi.
+      const int r_above = next_row_id++;
+      auto it_hi = std::find(row_order.begin(), row_order.end(), r_hi);
+      row_order.insert(std::next(it_hi), r_above);
+      paths[static_cast<size_t>(p_lo)].emplace_back(x1, r_lo);
+      paths[static_cast<size_t>(p_lo)].emplace_back(x1, r_above);
+      cur_row[static_cast<size_t>(i)] = r_hi;
+      cur_row[static_cast<size_t>(i + 1)] = r_above;
+    } else {
+      // Upper strand p_hi steps DOWN & OVER lower strand p_lo at x1; p_lo stays on r_lo.
+      const int r_below = next_row_id++;
+      auto it_lo = std::find(row_order.begin(), row_order.end(), r_lo);
+      row_order.insert(it_lo, r_below);
+      paths[static_cast<size_t>(p_hi)].emplace_back(x1, r_hi);
+      paths[static_cast<size_t>(p_hi)].emplace_back(x1, r_below);
+      cur_row[static_cast<size_t>(i)] = r_below;
+      cur_row[static_cast<size_t>(i + 1)] = r_lo;
+    }
+  }
+
+  // Symmetric top/bottom braid closure.
+  std::vector<int> x_right(static_cast<size_t>(n), 0);
+  std::vector<int> x_left(static_cast<size_t>(n), 0);
+  std::vector<int> r_wrap(static_cast<size_t>(n), 0);
+  const int mid = n / 2;
+  int next_left_col = 0;
+
+  for (int k = 0; k < mid; ++k) {
+    x_right[static_cast<size_t>(k)] = next_col_id++;
+    r_wrap[static_cast<size_t>(k)] = next_row_id++;
+    row_order.insert(row_order.begin(), r_wrap[static_cast<size_t>(k)]);
+    x_left[static_cast<size_t>(k)] = --next_left_col;
+  }
+  for (int k = n - 1; k >= mid; --k) {
+    x_right[static_cast<size_t>(k)] = next_col_id++;
+    r_wrap[static_cast<size_t>(k)] = next_row_id++;
+    row_order.push_back(r_wrap[static_cast<size_t>(k)]);
+    x_left[static_cast<size_t>(k)] = --next_left_col;
+  }
+
+  std::vector<int> next_path(static_cast<size_t>(n), -1);
+  for (int k = 0; k < n; ++k) {
+    const int p_exit = slot_path[static_cast<size_t>(k)];
+    auto &pk = paths[static_cast<size_t>(p_exit)];
+    pk.emplace_back(x_right[static_cast<size_t>(k)],
+                    cur_row[static_cast<size_t>(k)]);
+    pk.emplace_back(x_right[static_cast<size_t>(k)],
+                    r_wrap[static_cast<size_t>(k)]);
+    pk.emplace_back(x_left[static_cast<size_t>(k)],
+                    r_wrap[static_cast<size_t>(k)]);
+    pk.emplace_back(x_left[static_cast<size_t>(k)],
+                    init_row[static_cast<size_t>(k)]);
+    next_path[static_cast<size_t>(p_exit)] = k;
+  }
+
+  // Walk cycles of next_path and rank-compress raw row/col IDs to [0, G-1].
+  std::unordered_map<int, int> row_rank;
+  row_rank.reserve(row_order.size());
+  for (size_t idx = 0; idx < row_order.size(); ++idx) {
+    row_rank[row_order[idx]] = static_cast<int>(idx);
+  }
+
+  std::vector<int> all_cols;
+  all_cols.reserve(row_order.size());
+  for (const auto &pk : paths) {
+    for (const auto &pt : pk) {
+      all_cols.push_back(pt.first);
+    }
+  }
+  std::sort(all_cols.begin(), all_cols.end());
+  all_cols.erase(std::unique(all_cols.begin(), all_cols.end()), all_cols.end());
+
+  std::unordered_map<int, int> col_rank;
+  col_rank.reserve(all_cols.size());
+  for (size_t idx = 0; idx < all_cols.size(); ++idx) {
+    col_rank[all_cols[idx]] = static_cast<int>(idx);
+  }
+
+  if (all_cols.size() != row_order.size()) {
+    throw std::runtime_error(
+        "braid_to_arc_grid_diagram: column/row count mismatch");
+  }
+
+  arc_grid_diagram gd;
+  gd.size = static_cast<int>(row_order.size());
+  std::vector<char> seen(static_cast<size_t>(n), 0);
+  for (int start = 0; start < n; ++start) {
+    if (seen[static_cast<size_t>(start)]) {
+      continue;
+    }
+    std::vector<std::pair<int, int>> loop;
+    int p = start;
+    do {
+      seen[static_cast<size_t>(p)] = 1;
+      for (const auto &pt : paths[static_cast<size_t>(p)]) {
+        loop.emplace_back(col_rank.at(pt.first), row_rank.at(pt.second));
+      }
+      p = next_path[static_cast<size_t>(p)];
+    } while (p >= 0 && p != start && !seen[static_cast<size_t>(p)]);
+    if (!loop.empty()) {
+      gd.loops.push_back(std::move(loop));
+    }
+  }
+  return gd;
 }
 
 } // namespace windychien

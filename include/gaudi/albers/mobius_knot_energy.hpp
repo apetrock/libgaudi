@@ -354,17 +354,17 @@ inline void mobius_tree_xt_pyramids(const lie_sphere_tree &tree,
     leaf_lo[static_cast<size_t>(k)] = p;
     leaf_hi[static_cast<size_t>(k)] = p;
   }
-  x_sum = arp::build_pyramid(
+  x_sum = build_radix_pyramid(
       leaf_xm, tree.internal_nodes_, tree.leaf_nodes_,
       [](const vec3 &a, const vec3 &b) -> vec3 { return a + b; }, vec3::Zero());
-  T_sum = arp::build_pyramid(
+  T_sum = build_radix_pyramid(
       leaf_Tm, tree.internal_nodes_, tree.leaf_nodes_,
       [](const vec3 &a, const vec3 &b) -> vec3 { return a + b; }, vec3::Zero());
-  x_min = arp::build_pyramid(
+  x_min = build_radix_pyramid(
       leaf_lo, tree.internal_nodes_, tree.leaf_nodes_,
       [](const vec3 &a, const vec3 &b) -> vec3 { return a.cwiseMin(b); },
       vec3::Constant(inf));
-  x_max = arp::build_pyramid(
+  x_max = build_radix_pyramid(
       leaf_hi, tree.internal_nodes_, tree.leaf_nodes_,
       [](const vec3 &a, const vec3 &b) -> vec3 { return a.cwiseMax(b); },
       vec3::Constant(-inf));
@@ -397,13 +397,13 @@ void traverse_mobius_eucl(const lie_sphere_tree &tree, index_t /*query_id*/,
       on_leaf(0, tree.get_index(0));
     return;
   }
-  arp::small_stack<index_t, 128> stack;
+  small_stack<index_t, 128> stack;
   stack.push_back(0);
   while (!stack.empty()) {
     const index_t node_id = stack.back();
     stack.pop_back();
     const auto &node = internal_nodes[static_cast<size_t>(node_id)];
-    if (node.split == arp::UNULL)
+    if (node.split == k_null_node)
       continue;
     const real M = tree.mass(node_id);
     const vec3 c =
@@ -414,11 +414,11 @@ void traverse_mobius_eucl(const lie_sphere_tree &tree, index_t /*query_id*/,
       on_far(node_id);
       continue;
     }
-    if (arp::left_leaf(node))
+    if (left_leaf(node))
       on_leaf(node.start, tree.get_index(static_cast<size_t>(node.start)));
     else
       stack.push_back(node.split);
-    if (arp::right_leaf(node))
+    if (right_leaf(node))
       on_leaf(node.end, tree.get_index(static_cast<size_t>(node.end)));
     else
       stack.push_back(node.split + 1);

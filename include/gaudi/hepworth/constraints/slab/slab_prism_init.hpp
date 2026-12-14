@@ -40,7 +40,7 @@ struct slab_prism_init_stats {
 inline slab_prism_init_stats init_slab_prism_constraints(
     const asawa::shell::shell &shell,
     std::vector<projection_constraint::ptr> &constraints,
-    const arp::bvh_tree<3> &face_tree, const std::vector<index_t> &face_map,
+    const triangle_ray_index &face_tree, const std::vector<index_t> &face_map,
     const slab_pierce_config &pierce_cfg, const slab_prism_config &prism_cfg,
     std::vector<sim_block::ptr> blocks, solver_context &ctx,
     bool dump_failures = true) {
@@ -215,7 +215,7 @@ inline slab_prism_init_stats init_slab_prism_constraints(
 inline slab_prism_init_stats
 audit_slab_pierce_stencils(const asawa::shell::shell &shell,
                            const std::vector<vec3> &x,
-                           const arp::bvh_tree<3> &face_tree,
+                           const triangle_ray_index &face_tree,
                            const std::vector<index_t> &face_map,
                            const slab_pierce_config &cfg, real avg_edge_length) {
   slab_prism_init_stats stats;
@@ -250,7 +250,7 @@ inline slab_prism_init_stats init_slab_prism_constraints(
   const vecX q_rest = pack_block_q(blocks);
   const std::vector<vec3> x_shell =
       gather_shell_positions(shell, blocks[0], q_rest);
-  arp::bvh_tree<3>::ptr face_tree = make_shell_face_bvh(shell, x_shell);
+  triangle_ray_index::ptr face_tree = make_shell_face_bvh(shell, x_shell);
   if (!face_tree)
     return {};
   const std::vector<index_t> face_map = shell.get_face_map(true);

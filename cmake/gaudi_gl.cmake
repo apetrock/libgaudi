@@ -7,6 +7,7 @@ if(TARGET gaudi_gl)
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/gaudi_core.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/gaudi_arp_glue.cmake")
 
 get_filename_component(LIBGAUDI_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
@@ -52,7 +53,7 @@ add_library(gaudi_legacy STATIC
     "${LIBGAUDI_ROOT}/src/GaudiGraphics/geometry_logger.cpp"
     "${LIBGAUDI_ROOT}/src/terminal_logger_impl.cpp"
 )
-target_link_libraries(gaudi_legacy PUBLIC gaudi::gl)
+target_link_libraries(gaudi_legacy PUBLIC gaudi::gl gaudi::arp_glue)
 target_include_directories(gaudi_legacy PUBLIC "${LIBGAUDI_ROOT}/include")
 target_compile_features(gaudi_legacy PUBLIC cxx_std_20)
 if(MSVC)

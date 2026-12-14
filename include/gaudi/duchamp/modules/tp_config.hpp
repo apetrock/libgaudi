@@ -170,16 +170,19 @@ struct conformal_force_config {
   int skip_adjacent = 1;
   real bh_eps = 0.25;
   real cone_eps = 0.35;
+  int leaf_quad_pts = 2;
   real w_mobius = 1.0;
   real w_tp = 0.0;
   real w_sphere = 1.0;
   real w_plucker = 0.0;
+  real w_scale_inv = 0.0; ///< Option A: L^{w_scale_inv*(p-2)} length factor (1.0 = scale-invariant free perimeter)
+  real w_elastic = 0.0;   ///< Option B: per-component DER bending sum_c L_c * int kappa^2 ds
   bool use_osculating_kappa = true;
   bool use_sobolev_mg = true;
   bool use_derived_sobolev = true;
-  real mg_normal_stiffness = 1.25;
-  real mg_curv_stiffness = 0.25;
-  real mg_kernel_w = 0.5;
+  real mg_normal_stiffness = 1.0;
+  real mg_curv_stiffness = 0.0;
+  real mg_kernel_w = 1.0;
 };
 
 enum class sobolev_constraint_type {

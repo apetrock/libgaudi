@@ -1,12 +1,11 @@
 #ifndef GAUDI_CALDER_LEAF_COUNT_HPP
 #define GAUDI_CALDER_LEAF_COUNT_HPP
 
-#include "gaudi/arp/arp.h"
-#include "gaudi/arp/hash_tree.hpp"
 #include "gaudi/asawa/rod/rod.hpp"
 #include "gaudi/asawa/shell/datum_x.hpp"
 #include "gaudi/asawa/shell/shell.hpp"
 #include "gaudi/calder/tree_code.hpp"
+#include "gaudi/calder/tree_port.hpp"
 
 namespace gaudi {
 namespace calder {
@@ -20,20 +19,20 @@ inline real shell_leaf_visit_count(asawa::shell::shell &M,
   auto face_ids = M.get_face_range();
   std::vector<index_t> face_ix(face_ids.begin(), face_ids.end());
   std::vector<real> ones(face_ix.size(), 1.0);
-  arp::T3::ptr tree = arp::T3::create(face_vert_ids, x, 24);
-  fast_summation<arp::T3> sum(*tree);
+  calder::T3::ptr tree = calder::T3::create(face_vert_ids, x, 24);
+  fast_summation<calder::T3> sum(*tree);
   sum.bind<real>(face_ix, ones);
   std::vector<vec3> pov = {pi};
   std::vector<real> u = sum.calc<real>(
       pov,
       [](const index_t &, const index_t &, const vec3 &,
          const std::vector<datum::ptr> &,
-         typename fast_summation<arp::T3>::Node_Type,
-         const arp::T3 &) -> real { return 1; },
+         typename fast_summation<calder::T3>::Node_Type,
+         const calder::T3 &) -> real { return 1; },
       [](const index_t &, const index_t &, const vec3 &,
          const std::vector<datum::ptr> &,
-         typename fast_summation<arp::T3>::Node_Type,
-         const arp::T3 &) -> real { return 0; },
+         typename fast_summation<calder::T3>::Node_Type,
+         const calder::T3 &) -> real { return 0; },
       eps, false);
   return u[0];
 }
@@ -52,20 +51,20 @@ inline real rod_leaf_visit_count(asawa::rod::rod &R, const vec3 &pi,
   std::vector<asawa::rod::CornerId> rverts = R.get_vert_range();
   std::vector<index_t> edge_ids(rverts.begin(), rverts.end());
   std::vector<real> ones(edge_ids.size(), 1.0);
-  arp::T2::ptr tree = arp::T2::create(edge_verts, x, 12);
-  fast_summation<arp::T2> sum(*tree);
+  calder::T2::ptr tree = calder::T2::create(edge_verts, x, 12);
+  fast_summation<calder::T2> sum(*tree);
   sum.bind<real>(edge_ids, ones);
   std::vector<vec3> pov = {pi};
   std::vector<real> u = sum.calc<real>(
       pov,
       [](const index_t &, const index_t &, const vec3 &,
          const std::vector<datum::ptr> &,
-         typename fast_summation<arp::T2>::Node_Type,
-         const arp::T2 &) -> real { return 1; },
+         typename fast_summation<calder::T2>::Node_Type,
+         const calder::T2 &) -> real { return 1; },
       [](const index_t &, const index_t &, const vec3 &,
          const std::vector<datum::ptr> &,
-         typename fast_summation<arp::T2>::Node_Type,
-         const arp::T2 &) -> real { return 0; },
+         typename fast_summation<calder::T2>::Node_Type,
+         const calder::T2 &) -> real { return 0; },
       eps, false);
   return u[0];
 }

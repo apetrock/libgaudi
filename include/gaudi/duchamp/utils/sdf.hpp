@@ -173,11 +173,11 @@ struct triangle_set {
       x[i] = scale * x[i] - offset;
     }
 
-    face_tree = arp::T3::create(face_vert_ids, x, 24);
+    face_tree = calder::T3::create(face_vert_ids, x, 24);
   }
   std::vector<vec3> x;
   std::vector<index_t> face_vert_ids;
-  arp::T3::ptr face_tree;
+  calder::T3::ptr face_tree;
 };
 
 class geometry_sdf : public sdf_base {
@@ -254,7 +254,7 @@ public:
     }
   }
   std::vector<triangle_set::ptr> _sets;
-  arp::T3::ptr _face_tree;
+  calder::T3::ptr _face_tree;
   real t = 0.0;
 };
 } // namespace duchamp

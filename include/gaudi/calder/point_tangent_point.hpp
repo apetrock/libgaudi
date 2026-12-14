@@ -4,9 +4,9 @@
 /// Tangent-point gradient on a point+tangent cloud (no rod topology).
 /// Used by hierarchical TP MG at extracted BVH cuts.
 
-#include "gaudi/arp/arp.h"
-#include "gaudi/arp/datums.hpp"
+#include "gaudi/calder/datums.hpp"
 #include "gaudi/calder/tree_code.hpp"
+#include "gaudi/calder/tree_port.hpp"
 #include "gaudi/calder/weight_functions.hpp"
 #include "gaudi/common.h"
 
@@ -35,8 +35,8 @@ inline std::vector<vec3> tangent_point_gradient_points_cauchy(
     ids[i] = static_cast<index_t>(i);
   }
 
-  arp::T1::ptr tree = arp::T1::create(adj, c, 12);
-  if (!tree || tree->internal_nodes_.empty()) {
+  calder::T1::ptr tree = calder::T1::create(adj, c, 12);
+  if (!tree || tree->internal_count() == 0) {
     // Degenerate tree: dense fallback for tiny n.
     for (size_t i = 0; i < n; ++i) {
       for (size_t j = i + 1; j < n; ++j) {
@@ -67,7 +67,7 @@ inline std::vector<vec3> tangent_point_gradient_points_cauchy(
     return out;
   }
 
-  fast_summation<arp::T1> sum(*tree);
+  fast_summation<calder::T1> sum(*tree);
   sum.bind(scalar_datum::create(ids, w));
   sum.bind(vec3_datum::create(ids, T));
 
@@ -101,7 +101,7 @@ inline std::vector<vec3> tangent_point_gradient_points_cauchy(
       c,
       [&](const index_t i, const index_t j, const vec3 &pi,
           const std::vector<datum::ptr> &data, Node_Type node_type,
-          const arp::T1 &tr) -> vec3 {
+          const calder::T1 &tr) -> vec3 {
         (void)node_type;
         const auto s = tr.leaf_simplex(j);
         const vec3 pj = s[0];
@@ -116,9 +116,9 @@ inline std::vector<vec3> tangent_point_gradient_points_cauchy(
       },
       [&](const index_t i, const index_t j, const vec3 &pi,
           const std::vector<datum::ptr> &data, Node_Type node_type,
-          const arp::T1 &tr) -> vec3 {
+          const calder::T1 &tr) -> vec3 {
         (void)node_type;
-        const ext::extents_t &ext = tr.bvh_.internal[static_cast<size_t>(j)];
+        const ext::extents_t &ext = tr.internal_bbox(j);
         const vec3 pj = real(0.5) * (ext[0] + ext[1]);
         const real wi = w[static_cast<size_t>(i)];
         const real wj = get_data<real>(BRANCH, j, 0, data);

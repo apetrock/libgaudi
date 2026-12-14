@@ -5,7 +5,6 @@
 ///   rod0 → rod1+(adjacent_tuples,R) → rod2+(adjacent_tuples,R) → …
 /// Restrict = half-rate vertex collapse along next/prev (not a loop flag).
 
-#include "gaudi/arp/procrustes_pyramid.hpp"
 #include "gaudi/asawa/datums.hpp"
 #include "gaudi/asawa/rod/rod.hpp"
 #include "gaudi/common.h"
@@ -118,7 +117,14 @@ inline mat3 point_window_procrustes(const std::vector<vec3> &rest,
   Eigen::JacobiSVD<mat3> svd(M, Eigen::ComputeFullU | Eigen::ComputeFullV);
   if (svd.singularValues()[1] < real(1e-10))
     return mat3::Identity();
-  return arp::procrustes_rotation(M);
+  mat3 U = svd.matrixU();
+  const mat3 &V = svd.matrixV();
+  mat3 R = U * V.transpose();
+  if (R.determinant() < real(0)) {
+    U.col(2) *= real(-1);
+    R = U * V.transpose();
+  }
+  return R;
 }
 
 class residual_forest {
